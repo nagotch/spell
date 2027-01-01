@@ -89,6 +89,11 @@ FILE_CASES = {
         "def work(n: int):\n    while n > 0:\n        0\nwork(2)\n",
         [(0, 4, "未推定（2行 while の回数）/ それ以外 O(1)"),
          (3, 0, "全体: 未推定（呼び出し先 work の2行 while の回数）/ それ以外 O(1)")]),
+    "assumption": (
+        "def work(w: int, W: int):\n    for j in w..=W: print(j)\n"
+        ">> w W\nwork(w, W)\n",
+        [(0, 4, "仮定付き O(W)（仮定あり）"),
+         (2, 0, "全体: 仮定付き O(B(stdin) + W)（仮定あり）")]),
     "hash vs append": (
         "def hash(n: int):\n    d = Dict<int, int>()\n    for i in n: d[i] = i\n"
         "def array(n: int):\n    a: [int] = []\n    for i in n: a <- i\n",
@@ -164,6 +169,13 @@ for encoding in ("utf-8", "utf-16"):
             for lens in found:
                 _, line, detail = lens["command"]["arguments"]
                 assert line == lens["range"]["start"]["line"]
+                if name == "assumption":
+                    assert "（仮定: 範囲の下端が 0 以上）" in detail, detail
+                    command = lens["command"]
+                    client.request("workspace/executeCommand", {
+                        "command": command["command"], "arguments": command["arguments"]})
+                    shown = [n for n in client.notifications if n.get("method") == "window/showMessage"]
+                    assert shown[-1]["params"]["message"] == detail
                 if lens["command"]["title"].startswith("全体"):
                     assert detail.startswith("ファイル全体の計算量"), (name, detail)
                     assert "プログラム全体の" in detail and "時間 (2 sec" in detail, (name, detail)

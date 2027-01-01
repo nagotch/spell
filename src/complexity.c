@@ -175,6 +175,10 @@ typedef struct {
     const Node* positive_index; // 1 以上の各値を高々 1 回取る範囲変数
 } LoopContext;
 
+typedef enum {
+    NONNEGATIVE_RANGE_START = 1u << 0,
+} Assumption;
+
 typedef struct Analysis Analysis;
 struct Analysis {
     Function* fn;
@@ -192,6 +196,7 @@ struct Analysis {
     bool custom_putchar;
     bool reads_stdin;
     bool has_expected;
+    unsigned assumptions;
     bool address_taken;
     unsigned mutation_epoch;
     Analysis* parent;
@@ -3857,6 +3862,10 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
         range_lo = local(a->state, n->range_lo_off);
         range_hi = local(a->state, n->range_hi_off);
         count = range_trips(a, range_lo, range_hi, !n->range_hi_open);
+        if (!count && !nonnegative(range_lo) && !nonpositive(range_lo)) {
+            count = range_trips(a, constant(a, 0), range_hi, !n->range_hi_open);
+            if (count) a->assumptions |= NONNEGATIVE_RANGE_START;
+        }
     } else if (!n->complexity_array_loop && iter.exact && iter.number <= 0) count = &zero;
     // 直下の内側ループは、外側の全周回で行の合計長ぶんだけ回る
     const Bound* shared_total = proof.shared ? proof.shared : stepped_total;
@@ -4000,9 +4009,9 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     a->amortized = outer_amortized;
     a->loop_context = outer_context;
     if (!count) {
-        bool sign = n->range_bind && range_hi.bound
-            && !nonnegative(range_lo) && !nonpositive(range_lo);
-        if (sign) unknown(a, n, "範囲の下端が 0 以上か分からない");
+        if (n->range_bind && !nonnegative(range_lo) && !nonpositive(range_lo)) {
+            unknown(a, n, "範囲の反復回数の上界が不明");
+        }
         else if (resized) unknown(a, n, "配列の長さが反復中に変わり得る");
         else if (n->complexity_iter_off) unknown(a, n, "for の反復対象のサイズが不明");
         else {
@@ -4737,6 +4746,7 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     a->array_bytes = quantity(SUM, a->array_bytes, child.array_bytes);
     a->reads_stdin |= child.reads_stdin;
     a->has_expected |= child.has_expected;
+    a->assumptions |= child.assumptions;
     a->allocations = child.allocations;
     a->used_symbols = child.used_symbols;
     a->input_count = child.input_count;
@@ -4748,8 +4758,10 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     }
     // 定数で済むラムダは、表示を増やさない
     if (!callback || child.unknowns || !same(work, &one)) {
-        note(a, n, format(a, "%sの本体: %s O(%s)", callee,
-            child.unknowns ? "既知部分" : child.has_expected ? "期待" : "最悪", work->text));
+        note(a, n, format(a, "%sの本体: %s O(%s)%s", callee,
+            child.unknowns ? "既知部分" : child.has_expected ? "期待" :
+                child.assumptions ? "仮定付き" : "最悪", work->text,
+            child.assumptions ? "（仮定あり）" : ""));
     }
     for (Note* p = child.notes; p; p = p->next) note(a, NULL,
         format(a, "%sの%d行: %s", callee, p->line, p->text));
@@ -4792,12 +4804,30 @@ static void print_notes(FILE* out, const Analysis* a) {
     }
 }
 
-static const char* complexity_summary(Analysis* a, const char* cost) {
-    if (a->unknowns) {
-        return format(a, "未推定（%s%s）/ それ以外 O(%s)", a->first_unknown,
-            a->unknowns > 1 ? " ほか" : "", cost);
+static const char* assumptions_text(Analysis* a) {
+    static const struct {
+        Assumption flag;
+        const char* text;
+    } conditions[] = {
+        {NONNEGATIVE_RANGE_START, "範囲の下端が 0 以上"},
+    };
+    const char* text = NULL;
+    for (size_t i = 0; i < sizeof(conditions) / sizeof(*conditions); i++) {
+        if (a->assumptions & conditions[i].flag) {
+            text = text ? format(a, "%s、%s", text, conditions[i].text) : conditions[i].text;
+        }
     }
-    return format(a, "%s O(%s)", a->has_expected ? "期待" : "最悪", cost);
+    return text ? format(a, "（仮定: %s）", text) : "";
+}
+
+static const char* complexity_summary(Analysis* a, const char* cost) {
+    const char* suffix = a->assumptions ? "（仮定あり）" : "";
+    if (a->unknowns) {
+        return format(a, "未推定（%s%s）/ それ以外 O(%s)%s", a->first_unknown,
+            a->unknowns > 1 ? " ほか" : "", cost, suffix);
+    }
+    const char* label = a->has_expected ? "期待" : a->assumptions ? "仮定付き" : "最悪";
+    return format(a, "%s O(%s)%s", label, cost, suffix);
 }
 
 // only が NULL ならプログラム全体。summary があれば、全体の要約を 1 行で書き、
@@ -4852,9 +4882,10 @@ static void report(FILE* out, Function* prog, Function* only, char* summary, siz
                 ? "プログラム全体の時間計算量は未推定（既知部分）"
                 : a.has_expected
                     ? "プログラム全体の期待時間計算量"
-                    : "プログラム全体の最悪時間計算量";
+                    : a.assumptions ? "プログラム全体の仮定付き時間計算量"
+                        : "プログラム全体の最悪時間計算量";
             const char* total = same(cost, &zero) ? "1" : cost->text;
-            fprintf(out, "O(%s) %s\n", total, label);
+            fprintf(out, "O(%s) %s%s\n", total, label, assumptions_text(&a));
             print_limits(out, &a, cost);
             if (summary) {
                 snprintf(summary, size, "全体: %s", complexity_summary(&a, total));
@@ -4893,6 +4924,7 @@ static void report(FILE* out, Function* prog, Function* only, char* summary, siz
             fprintf(out, "%.*s", fn->len, fn->name);
             if (fn->name_tok) fprintf(out, "（%d行）", fn->name_tok->line);
             fprintf(out, "  %s\n", complexity_summary(&a, cost->text));
+            if (a.assumptions) fprintf(out, "  %s\n", assumptions_text(&a));
             print_notes(out, &a);
         }
         while (a.allocations) {

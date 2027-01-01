@@ -229,8 +229,8 @@ SP
 grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
 if grep -F '反復上限 0 回' actual; then exit 1; fi
 
-=== complexity-range-lower-unknown
-# 下端の符号も大きさも分からない範囲は未推定
+=== complexity-range-lower-assumption
+# 下端の符号が不明でも上端の上界があれば仮定付きで推定する
 --- script
 cat > a.sp <<'SP'
 >> n a[n] where(1 <= n <= 100000)
@@ -240,7 +240,7 @@ for i in a[0]..n:
 print(s)
 SP
 "$SPELL" --complexity a.sp > actual
-grep -F '未推定: 範囲の下端が 0 以上か分からない' actual
+grep -F '仮定付き時間計算量（仮定: 範囲の下端が 0 以上）' actual
 cat > b.sp <<'SP'
 >> n where(1 <= n <= 100000)
 x = 1 % n
@@ -252,7 +252,23 @@ for i in x..n:
     0
 SP
 "$SPELL" --complexity b.sp > actual
-grep -F '未推定: 範囲の下端が 0 以上か分からない' actual
+grep -F '仮定付き時間計算量（仮定: 範囲の下端が 0 以上）' actual
+
+=== complexity-range-assumption-unknown-upper
+# 下端を仮定しても上端のサイズが分からなければ未推定
+--- script
+cat > a.sp <<'SP'
+>> w W
+def change():
+    rw W
+    W *= 2
+change()
+for j in w..=W:
+    print(j)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F '未推定: 範囲の反復回数の上界が不明' actual
+if grep -F '仮定付き時間計算量' actual; then exit 1; fi
 
 === complexity-element-write-size
 # 要素を書き換えた配列の要素の大きさは引き継がない。配列の長さは残る
@@ -362,7 +378,7 @@ for i in l..r:
 print(s)
 SP
 "$SPELL" --complexity b.sp > actual
-grep -F '未推定: 範囲の下端が 0 以上か分からない' actual
+grep -F '仮定付き時間計算量（仮定: 範囲の下端が 0 以上）' actual
 cat > c.sp <<'SP'
 >> k
 s = 0
@@ -372,7 +388,7 @@ for i in 0..100:
 print(s)
 SP
 "$SPELL" --complexity c.sp > actual
-grep -F '未推定: 範囲の下端が 0 以上か分からない' actual
+grep -F '仮定付き時間計算量（仮定: 範囲の下端が 0 以上）' actual
 
 === complexity-where-after-read
 # 1 行形の where は、読んだ直後から上限として使う。後で書き換えた値には使わない
