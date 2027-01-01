@@ -2061,3 +2061,123 @@ SP
 "$SPELL" --complexity hash.sp > actual
 grep -F 'O(B(stdin) + n) プログラム全体の期待時間計算量' actual
 
+=== complexity-graph-bfs
+--- script
+cat > bfs.sp <<'SP'
+>> n m
+g: [[int]] = [[]; n]
+for _ in m:
+    >> u v
+    g[u] <- v
+dist = [-1; n]
+dist[0] = 0
+q = Deque<int>()
+q <- 0
+while q:
+    v <- q
+    for to in g[v]:
+        if dist[to] == -1:
+            dist[to] = dist[v] + 1
+            q <- to
+print(dist)
+SP
+"$SPELL" --complexity bfs.sp > actual
+grep -Fx 'O(B(stdin) + n + m) プログラム全体の最悪時間計算量' actual
+sed 's/dist\[to\] == -1/not dist[to]/; s/\[-1; n\]/[false; n]/; s/dist\[0\] = 0/dist[0] = true/; s/dist\[v\] + 1/true/; s/print(dist)/print(dist.len)/' bfs.sp > bool.sp
+"$SPELL" --complexity bool.sp > actual
+grep -Fx 'O(B(stdin) + n + m) プログラム全体の最悪時間計算量' actual
+for change in '/dist\[to\] = /d' 's/dist\[0\] = 0/dist[0] = -2/' 's/g\[v\]:/g[0]:/'; do
+    sed "$change" bfs.sp > trap.sp
+    "$SPELL" --complexity trap.sp > actual
+    grep -F '未推定: while の反復上限が不明' actual
+done
+
+=== complexity-graph-topological
+--- script
+cat > topo.sp <<'SP'
+>> n m
+g: [[int]] = [[]; n]
+indeg = [0; n]
+for _ in m:
+    >> u v
+    g[u] <- v
+    indeg[v] += 1
+q = Deque<int>()
+for i in n:
+    if indeg[i] == 0: q <- i
+order: [int] = []
+while q:
+    v <- q
+    order <- v
+    for to in g[v]:
+        indeg[to] -= 1
+        if indeg[to] == 0: q <- to
+print(order)
+SP
+"$SPELL" --complexity topo.sp > actual
+grep -Fx 'O(B(stdin) + n + m) プログラム全体の最悪時間計算量' actual
+for change in 's/indeg\[to\] -= 1/indeg[to] = 0/' 's/q <- i$/q <- 0/'; do
+    sed "$change" topo.sp > trap.sp
+    "$SPELL" --complexity trap.sp > actual
+    grep -F '未推定: while の反復上限が不明' actual
+done
+
+=== complexity-graph-dfs
+--- script
+cat > dfs.sp <<'SP'
+>> n m
+g: [[int]] = [[]; n]
+for _ in m:
+    >> u v
+    g[u] <- v
+seen = [false; n]
+def dfs(v: int):
+    rw seen
+    if seen[v]: return
+    seen[v] = true
+    for u in g[v]:
+        dfs(u)
+for v in n:
+    dfs(v)
+print(seen.len)
+SP
+"$SPELL" --complexity dfs.sp > actual
+grep -Fx 'O(B(stdin) + n + m) プログラム全体の最悪時間計算量' actual
+sed '/if seen\[v\]: return/d; s/^        dfs(u)/        if not seen[u]: dfs(u)/; s/^    dfs(v)/    if not seen[v]: dfs(v)/' dfs.sp > guarded.sp
+"$SPELL" --complexity guarded.sp > actual
+grep -Fx 'O(B(stdin) + n + m) プログラム全体の最悪時間計算量' actual
+for change in '/seen\[v\] = true/d' '/if seen\[v\]: return/d' 's/g\[v\]:/g[0]:/'; do
+    sed "$change" dfs.sp > trap.sp
+    "$SPELL" --complexity trap.sp > actual
+    grep -F '未推定: 再帰サイクル' actual
+done
+
+=== complexity-graph-dijkstra
+--- script
+cat > dijkstra.sp <<'SP'
+>> n m
+g: [[(int, int)]] = [[]; n]
+for _ in m:
+    >> u v c
+    g[u] <- (v, c)
+dist = [INF; n]
+dist[0] = 0
+pq = Heap<(int, int)>()
+pq <- (0, 0)
+while pq:
+    d, v = pq.pop()
+    if d > dist[v]: continue
+    for u, c in g[v]:
+        if chmin(dist[u], d + c):
+            pq <- (d + c, u)
+print(dist)
+SP
+"$SPELL" --complexity dijkstra.sp > actual
+grep -Fx 'O(B(stdin) + (n + m) * log(n + m)) プログラム全体の仮定付き時間計算量（仮定: 辺の重みが 0 以上）' actual
+for change in '/if d > dist\[v\]: continue/d' 's/if chmin(dist\[u\], d + c):/if true:/' 's/pq <- (d + c, u)/pq <- (d, u)/' 's/pq <- (0, 0)/pq <- (0, 1)/'; do
+    sed "$change" dijkstra.sp > trap.sp
+    "$SPELL" --complexity trap.sp > actual
+    grep -F '未推定: while の反復上限が不明' actual
+    if grep -F '仮定: 辺の重みが 0 以上' actual; then exit 1; fi
+done
+

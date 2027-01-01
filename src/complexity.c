@@ -172,11 +172,15 @@ typedef struct {
     const Binding* entry; // 親ループの全周回で共有するカウンタの初期状態
     const Bound* trips;
     const Node* loop;
+    const Node* dfs_call;
+    const Node* graph_scan;
+    const Bound* graph_edges;
     const Node* positive_index; // 1 以上の各値を高々 1 回取る範囲変数
 } LoopContext;
 
 typedef enum {
     NONNEGATIVE_RANGE_START = 1u << 0,
+    NONNEGATIVE_EDGE_WEIGHTS = 1u << 1,
 } Assumption;
 
 typedef struct Analysis Analysis;
@@ -209,6 +213,7 @@ struct Analysis {
     Quantity array_bytes;
     Growth* growth; // non-NULL only while probing a loop
     const Alias* aliases;
+    const Node* statement_list; // 現在の文と同じブロックにある先頭の文
     const Node* current_loop; // 本体を解析中の最も内側のループ
     const Bound* amortized; // そのループの全周回の合計として一度だけ足す費用
     const LoopContext* loop_context;
@@ -1041,7 +1046,7 @@ typedef enum {
     DICT_ENTRY, C_INSERT, C_REMOVE, C_QUERY, C_RANK, C_COPY, C_SCAN, C_FROM, C_SETOP,
     // 数値の組み込み型
     M_UNIT, M_GCD, M_POW, M_INV, M_BOOLS, M_BITS, M_DECIMAL, READ_ARRAY2, READ_FLOAT,
-    STR_COUNT, STR_REPLACE
+    STR_COUNT, STR_REPLACE, PRINTABLE_INF_ARRAY
 } Operation;
 
 typedef struct {
@@ -1316,6 +1321,10 @@ static Operation operation(const Analysis* a, const Node* n) {
         };
         return RULES(f, ext);
     }
+    if (class_has_lang(f->klass, "array") && f->klass->targ_count == 1
+            && f->klass->targs[0]->kind == TY_INF && named(f->name, f->len, "__str__")) {
+        return PRINTABLE_INF_ARRAY;
+    }
     if (!fixed_size_elements(f) && !class_has_lang(f->klass, "dsu")) return UNMODELED;
     if (class_has_lang(f->klass, "array")) return RULES(f, array);
     if (container_kind(f->klass)) return container_operation(f, container_kind(f->klass));
@@ -1498,12 +1507,16 @@ static bool is_pure_o1_factory(Analysis* a, const Node* arg) {
     return false;
 }
 
+static const Node* dfs_written(Analysis* a, const Node* n);
+static const Bound* dfs_call_work(Analysis* a, const Node* call, const Function* f);
+
 static unsigned node_effects(Analysis* a, const Node* n) {
     Operation op = operation(a, n);
     if (node_has_pure_dict_lookup(a, n)) return 0;
     unsigned budget = 4096;
     if (takes_functions(op)) return function_effects(a, n, op, 0, &budget);
-    if (op == UNMODELED && preserves_function(a, call_target(a, n), 0, &budget)) return 0;
+    if (op == UNMODELED && (dfs_written(a, n)
+            || preserves_function(a, call_target(a, n), 0, &budget))) return 0;
     return call_effects(op);
 }
 
@@ -1750,6 +1763,8 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
         } else if (is_call(n)) {
             Operation op = operation(a, n);
             if (inserts(op)) mutate(a, place_path(n->left_child), false, NULL);
+            const Node* seen = op == UNMODELED ? dfs_written(a, n) : NULL;
+            if (seen) forget_elements(a, SCALAR, seen);
             unsigned call_changes = node_effects(a, n);
             effects |= call_changes;
             if (call_changes & (1u << ARRAY)) resize(a, NULL);
@@ -1799,7 +1814,7 @@ static bool vclass_has_dynamic_fields(const Type* t, int depth) {
 // 行の長さの合計を「行数 × 最長の行」より細かく追えている、1 段の配列の配列
 static bool summed_rows(Analysis* a, const Type* type, Size size) {
     return type && type->kind == TY_ARRAY && type->elem->kind == TY_ARRAY
-        && (scalar_element(type->elem->elem) || str_type(type->elem->elem))
+        && (scalar_value(type->elem->elem) || str_type(type->elem->elem))
         && size.bound && size.total && size.element
         && !same(size.total, combine(a, PRODUCT, size.bound, size.element->bound));
 }
@@ -1874,6 +1889,8 @@ static const Bound* check_drops(Analysis* a, const DropVar* drops) {
 static Estimate estimate_list(Analysis* a, const Node* n) {
     Estimate result = {&zero, {0}};
     const Node* list = n;
+    const Node* enclosing_list = a->statement_list;
+    a->statement_list = list;
     const Node* checks = NULL;
     for (const Node* p = n; p && !checks; p = p->next) {
         if (constraint_list(p)) checks = p;
@@ -1891,6 +1908,7 @@ static Estimate estimate_list(Analysis* a, const Node* n) {
         result.stops = item.stops;
         if (item.stops) break;
     }
+    a->statement_list = enclosing_list;
     return result;
 }
 
@@ -2316,6 +2334,14 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             allocate_strs(a, count, bytes, 2);
             break;
         }
+        case PRINTABLE_INF_ARRAY:
+            // Parts are fixed-width integer/INF strings, joined in one allocation.
+            result.bound = scale_numeric(a, size, 22);
+            work = scale_numeric(a, require_size(a, n, size, "出力する配列の長さが不明"),
+                COST_ARRAY_RW + 32 * COST_STR_BYTE);
+            allocate_strs(a, size, same_as_constant(a, 21), 3);
+            allocate_strs(a, &one, result.bound, 1);
+            break;
         case STR_JOIN: {
             const Bound* separators = combine(a, PRODUCT, size, second.bound);
             const Bound* length = combine(a, SUM, total_bytes(a, second), separators);
@@ -2699,6 +2725,11 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             break;
         case UNMODELED:
             if (n == a->recursive_call) break;
+            const Bound* dfs_cost = dfs_call_work(a, n, f);
+            if (dfs_cost) {
+                work = dfs_cost;
+                break;
+            }
             if (f && !f->from_prelude) {
                 Estimate callee = analyze_call(a, n, (Function*)f, args, argc, receiver.size,
                         has_receiver, NULL, true);
@@ -2725,6 +2756,8 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
         }
     }
     unsigned effects = node_effects(a, n);
+    const Node* seen = op == UNMODELED ? dfs_written(a, n) : NULL;
+    if (seen) forget_elements(a, SCALAR, seen);
     if (a->custom_putchar && prints(op)) {
         unknown(a, n, "利用者定義 putchar の呼び出し費");
         effects = AGGREGATES;
@@ -3827,9 +3860,513 @@ static void keep_lengths(Analysis* a, const Node* n, const Binding* entry) {
     for (const Kept* k = kept; k; k = k->next) store(a, &k->key, k->entry);
 }
 
+/* 型検査後の配列 for から、借用した g[v] と要素の束縛を取り出す。 */
+typedef struct {
+    const Node* loop;
+    const Node* graph;
+    const Node* element;
+    const Node* body;
+} RowScan;
+
+static const Node* single_statement(const Node* n) {
+    while (n && n->kind == ND_BLOCK && !n->next) n = n->body;
+    return n && !n->next ? n : NULL;
+}
+
+static bool integer(const Node* n) {
+    return n && n->type && n->type->kind == TY_INT;
+}
+
+static bool number_is(const Node* n, long value) {
+    return n && n->kind == ND_NUM && n->val == value;
+}
+
+static bool minus_one(const Node* n) {
+    return number_is(n, -1) || (is_binop(n, OP_SUB)
+        && number_is(n->left_child, 0) && number_is(n->right_child, 1));
+}
+
+static bool bool_is(const Node* n, bool value) {
+    return n && n->kind == ND_BOOL && n->val == value;
+}
+
+static const Node* indexed_by(const Node* n, const Node* index) {
+    return n && n->kind == ND_INDEX && variable(n->left_child) && is_slot(n->right_child, index)
+        ? n->left_child : NULL;
+}
+
+static RowScan adjacency_scan(const Node* block, const Node* vertex) {
+    if (!block || block->kind != ND_BLOCK) return (RowScan){0};
+    const Node* bind = block->body;
+    const Node* init = bind ? bind->next : NULL;
+    const Node* loop = init ? init->next : NULL;
+    if (!loop || loop->kind != ND_WHILE || loop->next || !loop->complexity_array_loop
+            || loop->inc || bind->kind != ND_ASSIGN || !variable(bind->left_child)
+            || bind->left_child->kind != ND_LVAR
+            || bind->left_child->offset != loop->complexity_iter_off) return (RowScan){0};
+    const Node* graph = indexed_by(bind->right_child, vertex);
+    const Node* item = element_binding(loop->then, loop->complexity_iter_off);
+    if (!graph || !item || item != statements(loop->then) || !item->next) return (RowScan){0};
+    const Node* body = item->next->next;
+    if (body && body->kind == ND_BLOCK && !body->next) body = body->body;
+    return (RowScan){loop, graph, item->left_child, body};
+}
+
+static const Node* unvisited(const Node* cond, const Node* vertex, bool marked) {
+    if (cond && cond->kind == ND_UNARY && cond->op.unop == OP_NOT && !marked) {
+        return indexed_by(cond->left_child, vertex);
+    }
+    if (is_binop(cond, OP_EQ)) {
+        if (bool_is(cond->right_child, marked) || (!marked && minus_one(cond->right_child))) {
+            return indexed_by(cond->left_child, vertex);
+        }
+        if (bool_is(cond->left_child, marked) || (!marked && minus_one(cond->left_child))) {
+            return indexed_by(cond->right_child, vertex);
+        }
+    }
+    return marked ? indexed_by(cond, vertex) : NULL;
+}
+
+static const Node* push_value(Analysis* a, const Node* push, const Node* queue) {
+    if (!push || !is_slot(push->left_child, queue) || !push->args || push->args->next) return NULL;
+    Operation op = operation(a, push);
+    return push->kind == ND_APPEND || (push->kind == ND_MCALL && (op == C_INSERT || op == HEAP_PUSH))
+        ? push->args : NULL;
+}
+
+static const Node* initialization(const Node* from, const Node* before, const Node* key) {
+    const Node* init = NULL;
+    for (const Node* p = from; p && p != before; p = p->next) {
+        if (assigns(p, key)) init = p;
+    }
+    return init;
+}
+
+static bool unwritten_in_statement(Analysis* a, const Node* n, const Node* key) {
+    Node stmt = *n;
+    stmt.next = NULL;
+    return unwritten(a, &stmt, key);
+}
+
+static bool distance_floor(Analysis* a, const Node* loop, const Node* dist) {
+    const Node* init = initialization(a->statement_list, loop, dist);
+    if (!init || init->right_child->kind != ND_NEWARRAY
+            || !minus_one(init->right_child->left_child)) return false;
+    for (const Node* p = init->next; p && p != loop; p = p->next) {
+        const Node* t = p->left_child;
+        const Node* val = p->right_child;
+        if (p->kind == ND_ASSIGN && t && t->kind == ND_INDEX && is_slot(t->left_child, dist)
+                && t->right_child->kind == ND_NUM && val && val->kind == ND_NUM && val->val >= 0) {
+            continue;
+        }
+        if (!unwritten_in_statement(a, p, dist)) return false;
+    }
+    return true;
+}
+
+static const Node* zero_test(const Node* cond, const Node* vertex) {
+    if (!is_binop(cond, OP_EQ)) return NULL;
+    if (number_is(cond->right_child, 0)) return indexed_by(cond->left_child, vertex);
+    if (number_is(cond->left_child, 0)) return indexed_by(cond->right_child, vertex);
+    return NULL;
+}
+
+static bool decrement_degree(const Node* n, const Node* deg, const Node* vertex) {
+    if (!n || n->kind != ND_ASSIGN || !is_binop(n->right_child, OP_SUB)
+            || !number_is(n->right_child->right_child, 1)) return false;
+    const Node* lhs = n->left_child;
+    const Node* rhs = n->right_child->left_child;
+    if (is_slot(indexed_by(lhs, vertex), deg)) return is_slot(indexed_by(rhs, vertex), deg);
+    // 複合代入では配列と添字を一度だけ評価する。
+    return lhs && lhs->kind == ND_INDEX && rhs && rhs->kind == ND_INDEX
+        && assigns(lhs->left_child, rhs->left_child) && is_slot(lhs->left_child->right_child, deg)
+        && assigns(lhs->right_child, rhs->right_child) && is_slot(lhs->right_child->right_child, vertex);
+}
+
+static bool empty_queue(Analysis* a, const Node* init, bool heap) {
+    if (!init) return false;
+    const Node* expr = init->right_child;
+    if (expr->kind == ND_ARRAY) return !heap && expr->array_len == 0;
+    return expr->kind == ND_FUNCALL && operation(a, expr) == EMPTY && (!heap || !expr->args);
+}
+
+static bool distinct_seeds(Analysis* a, const Node* loop, const Node* queue) {
+    const Node* init = initialization(a->statement_list, loop, queue);
+    if (!empty_queue(a, init, false)) return false;
+    bool found = false;
+    for (const Node* p = init->next; p && p != loop; p = p->next) {
+        if (unwritten_in_statement(a, p, queue)) continue;
+        // 0 始まりの範囲ループで、範囲変数そのものを高々 1 度ずつ追加する。
+        const Node* b = statements(p);
+        const Node* lower = b ? b->next : NULL;
+        const Node* range = lower ? lower->next : NULL;
+        if (found || !range || range->next || !range->range_bind || range->inc
+                || !lower->left_child || lower->left_child->offset != range->range_lo_off
+                || !number_is(lower->right_child, 0)) return false;
+        const Node* prefix = statements(range->then);
+        const Node* test = prefix ? single_statement(prefix->next) : NULL;
+        const Node* vertex = range->range_bind->left_child;
+        if (!prefix || prefix->kind != ND_BLOCK || prefix->body != range->range_bind
+                || !test || test->kind != ND_IF || test->els
+                || !is_slot(push_value(a, single_statement(test->then), queue), vertex)
+                || !stable_progress(a, test->cond, queue, NULL, NULL, 0)
+                || !stable_progress(a, test->cond, vertex, NULL, NULL, 0)
+                || !unwritten_in_statement(a, b, queue)) return false;
+        found = true;
+    }
+    return found;
+}
+
+static const Node* widen_source(const Node* n) {
+    return n && n->kind == ND_WIDEN ? n->left_child : n;
+}
+
+static bool pair_type(const Type* t) {
+    return t && t->kind == TY_TUPLE && t->count == 2 && t->elems[1]->kind == TY_INT
+        && (t->elems[0]->kind == TY_INT || t->elems[0]->kind == TY_INF);
+}
+
+static bool tuple_slot(const Node* n, const Node* base, long field) {
+    return n && n->kind == ND_TINDEX && n->val == field && is_slot(n->left_child, base);
+}
+
+static const Node* unpack_pair(const Node* block, const Node** first, const Node** second) {
+    const Node* save = block && block->kind == ND_BLOCK ? block->body : NULL;
+    const Node* x = save ? save->next : NULL;
+    const Node* y = x ? x->next : NULL;
+    if (!y || y->next || save->kind != ND_ASSIGN || !variable(save->left_child)
+            || !save->right_child || !pair_type(save->right_child->type) || x->kind != ND_ASSIGN || y->kind != ND_ASSIGN
+            || !variable(x->left_child) || !variable(y->left_child)
+            || !tuple_slot(x->right_child, save->left_child, 0)
+            || !tuple_slot(y->right_child, save->left_child, 1)
+            || same_slot(x->left_child, y->left_child)) return NULL;
+    *first = x->left_child;
+    *second = y->left_child;
+    return save->right_child;
+}
+
+static bool distance_sum(const Node* n, const Node* distance, const Node* weight) {
+    n = widen_source(n);
+    return n && (is_binop(n, OP_ADD) || (n->kind == ND_SATOP && n->op.binop == OP_ADD))
+        && is_slot(widen_source(n->left_child), distance) && is_slot(widen_source(n->right_child), weight);
+}
+
+static bool relax_chmin(const Node* n, const Node* dist, const Node* to,
+        const Node* distance, const Node* weight) {
+    if (!n || n->kind != ND_BLOCK || !named(n->name, n->len, "chmin")) return false;
+    const Node* old = n->body;
+    const Node* cand = old ? old->next : NULL;
+    const Node* test = cand ? cand->next : NULL;
+    if (!test || test->next || test->kind != ND_IF || test->els || old->kind != ND_ASSIGN
+            || cand->kind != ND_ASSIGN || !distance_sum(cand->right_child, distance, weight)
+            || !is_binop(test->cond, OP_LT) || !is_slot(test->cond->left_child, cand->left_child)
+            || !is_slot(test->cond->right_child, old->left_child)) return false;
+    const Node* read = old->right_child;
+    const Node* write = statements(test->then);
+    return read && read->kind == ND_INDEX && is_slot(read->left_child, dist)
+        && read->right_child && read->right_child->kind == ND_ASSIGN
+        && is_slot(read->right_child->right_child, to)
+        && write && write->kind == ND_ASSIGN && write->next && !write->next->next
+        && bool_is(write->next, true)
+        && is_slot(indexed_by(write->left_child, read->right_child->left_child), dist)
+        && is_slot(write->right_child, cand->left_child);
+}
+
+static const Node* relaxed_push(Analysis* a, const Node* step, const Node* test,
+        const Node* queue, const Node* dist, const Node* to, const Node* distance,
+        const Node* weight) {
+    const Node* then = statements(test->then);
+    if (step == test && relax_chmin(test->cond, dist, to, distance, weight)) {
+        const Node* pair = push_value(a, single_statement(test->then), queue);
+        return pair && pair->kind == ND_TUPLE && distance_sum(pair->args, distance, weight)
+            ? pair : NULL;
+    }
+    if (!then || then->kind != ND_ASSIGN || !then->next || then->next->next
+            || !is_slot(indexed_by(then->left_child, to), dist) || !is_binop(test->cond, OP_LT)
+            || !is_slot(indexed_by(widen_source(test->cond->right_child), to), dist)) return NULL;
+    const Node* pair = push_value(a, then->next, queue);
+    if (!pair || pair->kind != ND_TUPLE || !pair->args) return NULL;
+    if (step == test) {
+        if (distance_sum(test->cond->left_child, distance, weight)
+                && distance_sum(then->right_child, distance, weight)
+                && distance_sum(pair->args, distance, weight)) return pair;
+    } else if (step->kind == ND_ASSIGN && variable(step->left_child) && !step->left_child->next
+            && !same_slot(step->left_child, to) && !same_slot(step->left_child, weight)
+            && !same_slot(step->left_child, distance)
+            && distance_sum(step->right_child, distance, weight)
+            && is_slot(widen_source(test->cond->left_child), step->left_child)
+            && is_slot(widen_source(then->right_child), step->left_child)
+            && is_slot(widen_source(pair->args), step->left_child)) {
+        return pair;
+    }
+    return NULL;
+}
+
+static bool dijkstra_seed(Analysis* a, const Node* loop, const Node* queue, const Node* dist) {
+    const Node* init = initialization(a->statement_list, loop, queue);
+    const Node* push = init ? init->next : NULL;
+    const Node* pair = push_value(a, push, queue);
+    if (!empty_queue(a, init, true) || !pair || pair->kind != ND_TUPLE || !pair->args
+            || !pair->args->next || pair->args->next->next
+            || !number_is(widen_source(pair->args), 0) || pair->args->next->kind != ND_NUM) return false;
+    bool seeded = false;
+    bool queue_ready = false;
+    for (const Node* p = a->statement_list; p && p != loop; p = p->next) {
+        if (p == init) queue_ready = true;
+        if (p == init || p == push) continue;
+        if (queue_ready && !unwritten_in_statement(a, p, queue)) return false;
+        if (p->kind == ND_ASSIGN && p->left_child && p->left_child->kind == ND_INDEX
+                && is_slot(p->left_child->left_child, dist)
+                && number_is(p->left_child->right_child, pair->args->next->val)
+                && number_is(widen_source(p->right_child), 0)) {
+            seeded = true;
+        } else if (seeded && !unwritten_in_statement(a, p, dist)) {
+            return false;
+        }
+    }
+    return seeded;
+}
+
+typedef struct {
+    const Node* scan;
+    const Node* heap;
+    const Bound* vertices;
+    const Bound* edges;
+} GraphLoop;
+
+static bool distinct_places(Analysis* a, const Node* x, const Node* y) {
+    return variable(x) && variable(y) && !wild_root(a, x) && !wild_root(a, y)
+        && !same_group(a, x, y);
+}
+
+static GraphLoop graph_loop(Analysis* a, const Node* loop) {
+    const Node* queue = drain_source(loop->cond);
+    const Node* pop = statements(loop->then);
+    if (loop->inc || !pop || !variable(queue) || wild_root(a, queue)) return (GraphLoop){0};
+    const Node* vertex = NULL;
+    const Node* distance = NULL;
+    const Node* value = unpack_pair(pop, &distance, &vertex);
+    bool heap = value != NULL;
+    const Node* tail = pop->next;
+    const Node* dist = NULL;
+    const Node* output = NULL;
+    if (heap) {
+        const Node* skip = tail ? single_statement(tail->then) : NULL;
+        if (!is_call(value) || operation(a, value) != HEAP_POP
+                || !tail || tail->kind != ND_IF || tail->els
+                || !(is_binop(tail->cond, OP_LT) || is_binop(tail->cond, OP_NE))
+                || !skip || skip->kind != ND_CONTINUE) return (GraphLoop){0};
+        if (is_slot(widen_source(tail->cond->right_child), distance)) {
+            dist = indexed_by(widen_source(tail->cond->left_child), vertex);
+        } else if (is_binop(tail->cond, OP_NE) && is_slot(widen_source(tail->cond->left_child), distance)) {
+            dist = indexed_by(widen_source(tail->cond->right_child), vertex);
+        }
+        tail = tail->next;
+    } else if (pop->kind == ND_ASSIGN && variable(pop->left_child) && !pop->left_child->next) {
+        vertex = pop->left_child;
+        value = pop->right_child;
+        if (!is_call(value) || operation(a, value) == HEAP_POP) return (GraphLoop){0};
+        if (tail && tail->kind == ND_APPEND && is_slot(tail->args, vertex) && !tail->args->next) {
+            output = tail->left_child;
+            tail = tail->next;
+        }
+    }
+    RowScan row = adjacency_scan(tail, vertex);
+    if (!integer(vertex) || !removal(a, value, queue) || !row.loop || tail->next
+            || !distinct_places(a, queue, row.graph)) return (GraphLoop){0};
+    const Bound* edges = lookup(a->state, row.graph).total;
+    if (!edges) return (GraphLoop){0};
+    const Node* step = row.body;
+    const Node* to = row.element;
+    const Node* weight = NULL;
+    if (heap) {
+        const Node* pair = unpack_pair(step, &to, &weight);
+        if (!is_slot(pair, row.element) || !integer(to) || !integer(weight)
+                || same_slot(distance, to) || same_slot(distance, weight)) return (GraphLoop){0};
+        step = step->next;
+        if (step && step->kind == ND_BLOCK && !step->next) step = step->body;
+    }
+    const Node* test = step && step->kind == ND_IF ? step : step ? step->next : NULL;
+    if (!test || test->kind != ND_IF || test->next || test->els) return (GraphLoop){0};
+    const Node* update = statements(test->then);
+    const Node* mark;
+    if (heap) {
+        if (!dist) return (GraphLoop){0};
+        const Node* pair = relaxed_push(a, step, test, queue, dist, to, distance, weight);
+        if (!pair || pair->kind != ND_TUPLE || !pair->args || !is_slot(pair->args->next, to)
+                || pair->args->next->next || !dijkstra_seed(a, loop, queue, dist)) {
+            return (GraphLoop){0};
+        }
+        mark = dist;
+    } else if (step == test) {
+        mark = unvisited(test->cond, to, false);
+        if (!mark || !update || update->kind != ND_ASSIGN || !update->next || update->next->next
+                || !is_slot(indexed_by(update->left_child, to), mark)
+                || !is_slot(push_value(a, update->next, queue), to)) return (GraphLoop){0};
+        const Node* rhs = update->right_child;
+        if (integer(update->left_child)) {
+            bool constant_mark = rhs && rhs->kind == ND_NUM && rhs->val >= 0;
+            if (!constant_mark && (!is_binop(rhs, OP_ADD) || !number_is(rhs->right_child, 1)
+                    || !is_slot(indexed_by(rhs->left_child, vertex), mark)
+                    || !distance_floor(a, loop, mark))) return (GraphLoop){0};
+        } else if (!bool_is(rhs, true)) return (GraphLoop){0};
+    } else {
+        mark = zero_test(test->cond, to);
+        if (!mark || !decrement_degree(step, mark, to)
+                || !is_slot(push_value(a, single_statement(test->then), queue), to)) {
+            return (GraphLoop){0};
+        }
+    }
+    if (!distinct_places(a, mark, row.graph) || !distinct_places(a, mark, queue)
+            || (output && (!distinct_places(a, output, queue) || !distinct_places(a, output, mark)
+                            || !distinct_places(a, output, row.graph)))) return (GraphLoop){0};
+    const Bound* start = lookup(a->state, queue).bound;
+    const Bound* vertices = lookup(a->state, mark).bound;
+    if ((!heap && !start) || !vertices) return (GraphLoop){0};
+    if (heap) {
+        // 非負辺なら、最小の古くないエントリを取り出した後にその距離は改善しない。
+        a->assumptions |= NONNEGATIVE_EDGE_WEIGHTS;
+        edges = scale_numeric(a, edges, 2);
+        vertices = combine(a, SUM, combine(a, SUM, vertices, edges), &one);
+    } else {
+        // 一つの行を指す正負の添字があり得る。初期要素の訪問は別に加算する。
+        uint64_t repeats = 2;
+        if (same(start, &one) && !start->numeric.partial) {
+            repeats = quantity(SUM, (Quantity){repeats}, start->numeric).value;
+        } else if (start != &zero && !distinct_seeds(a, loop, queue)) {
+            return (GraphLoop){0};
+        } else {
+            repeats++;
+        }
+        vertices = combine(a, SUM, vertices, start);
+        edges = scale_numeric(a, edges, repeats);
+    }
+    note(a, loop, heap ? "最短路: 緩和と古い Heap 要素の読み飛ばしを確認"
+                        : "グラフ探索: 追加回数と隣接行の走査の合計を確認");
+    return (GraphLoop){row.loop, heap ? queue : NULL, vertices, edges};
+}
+
+typedef struct {
+    const Node* seen;
+    const Node* graph;
+    bool entry_guard;
+} Dfs;
+
+static const Node* function_statements(const Function* fn) {
+    const Node* n = fn->body;
+    if (n && !n->next) n = statements(n);
+    while (n && n->kind == ND_BLOCK && !n->body && !n->args) n = n->next;
+    return n;
+}
+
+static Dfs dfs_function(Analysis* a, const Function* f) {
+    if (!f || f->from_prelude || f->klass || f->is_lambda || !f->tc_done
+            || f->nparams != 1 || f->param_borrow[0] || !f->return_type
+            || f->return_type->kind != TY_VOID) return (Dfs){0};
+    Node vertex = {.kind = ND_LVAR, .offset = layout_param_offset(0)};
+    const Node* mark = function_statements(f);
+    const Node* already_seen = NULL;
+    if (mark && mark->kind == ND_IF && !mark->els) {
+        const Node* ret = single_statement(mark->then);
+        if (!ret || ret->kind != ND_RETURN || ret->left_child) return (Dfs){0};
+        already_seen = unvisited(mark->cond, &vertex, true);
+        if (!already_seen) return (Dfs){0};
+        mark = mark->next;
+    }
+    if (!mark || mark->kind != ND_ASSIGN || !bool_is(mark->right_child, true)) return (Dfs){0};
+    const Node* seen = indexed_by(mark->left_child, &vertex);
+    RowScan row = adjacency_scan(mark->next, &vertex);
+    if (!seen || seen->kind != ND_GVAR || !row.loop || mark->next->next
+            || row.graph->kind != ND_GVAR || same_slot(seen, row.graph)
+            || (already_seen && !same_slot(already_seen, seen))) return (Dfs){0};
+    const Node* call = single_statement(row.body);
+    if (call && call->kind == ND_IF && !call->els
+            && is_slot(unvisited(call->cond, row.element, false), seen)) {
+        call = single_statement(call->then);
+    } else if (!already_seen) return (Dfs){0};
+    if (!call || call->kind != ND_FUNCALL || call_target(a, call) != f
+            || !is_slot(call->args, row.element) || call->args->next
+            || !integer(row.element)) return (Dfs){0};
+    return (Dfs){seen, row.graph, already_seen != NULL};
+}
+
+// 唯一の副作用は seen の bool 要素に true を書くこと。長さは保たれる。
+static const Node* dfs_written(Analysis* a, const Node* n) {
+    return n->kind == ND_FUNCALL ? dfs_function(a, call_target(a, n)).seen : NULL;
+}
+
+static const Bound* dfs_work(Analysis* a, const Node* call, Dfs dfs, bool entry) {
+    const Bound* vertices = lookup(a->state, dfs.seen).bound;
+    const Bound* edges = lookup(a->state, dfs.graph).total;
+    if (entry && !vertices) {
+        vertices = atom(a, format(a, "%.*s.len", dfs.seen->len, dfs.seen->name));
+        note(a, call, format(a, "%s = 訪問済み配列の入口の長さ", vertices->text));
+    }
+    if (entry && !edges) {
+        edges = atom(a, format(a, "sum_len(%.*s)", dfs.graph->len, dfs.graph->name));
+        note(a, call, format(a, "%s = 隣接リストの入口の合計長", edges->text));
+    }
+    const Bound* count = combine(a, SUM, combine(a, SUM, vertices, edges), &one);
+    if (!count) return NULL;
+    // 初回の根と、正負のどちらでも同じ行を指せる添字、辺あたりの再帰呼び出しを含む。
+    return scale_numeric(a, count, 32 * COST_ARRAY_RW);
+}
+
+static const Bound* dfs_call_work(Analysis* a, const Node* call, const Function* f) {
+    if (call->kind != ND_FUNCALL) return NULL;
+    Dfs dfs = dfs_function(a, f);
+    if (!dfs.seen || !distinct_places(a, dfs.graph, dfs.seen)) return NULL;
+    const Bound* work = dfs_work(a, call, dfs, false);
+    if (!work) return NULL;
+    note(a, call, "深さ優先探索: 訪問済み判定と隣接行の走査の合計を確認");
+    if (a->loop_context && call == a->loop_context->dfs_call) {
+        a->amortized = combine(a, SUM, a->amortized, work);
+        return &one;
+    }
+    return work;
+}
+
+// 複数の根から呼ぶループでは、各呼出しが未訪問の根だけを展開し、
+// 呼出し以外に訪問済み配列と隣接リストを書かないときに限り、合計で数える。
+static bool dfs_loop_stable(Analysis* a, const Node* list, const Node* call, Dfs dfs) {
+    for (const Node* n = list; n; n = n->next) {
+        if (n == call) continue;
+        if (n->kind == ND_BLOCK) {
+            if (!dfs_loop_stable(a, n->body, call, dfs)) return false;
+        } else if (n->kind == ND_IF) {
+            if (!unwritten(a, n->cond, dfs.seen) || !unwritten(a, n->cond, dfs.graph)
+                    || !dfs_loop_stable(a, n->then, call, dfs)
+                    || !dfs_loop_stable(a, n->els, call, dfs)) return false;
+        } else if (!unwritten_in_statement(a, n, dfs.seen)
+                || !unwritten_in_statement(a, n, dfs.graph)) return false;
+    }
+    return true;
+}
+
+static const Node* forest_call(Analysis* a, const Node* loop) {
+    const Node* head = statements(loop->then);
+    if (loop->range_bind && head && head->kind == ND_BLOCK) head = head->next;
+    if (!head) return NULL;
+    const Node* stmt = single_statement(head);
+    if (!stmt) return NULL;
+    const Node* cond = stmt->kind == ND_IF ? stmt->cond : NULL;
+    const Node* call = cond ? last_statement(stmt->then) : stmt;
+    if (!call || call->kind != ND_FUNCALL || !variable(call->args) || call->args->next) return NULL;
+    Dfs dfs = dfs_function(a, call_target(a, call));
+    if (!dfs.seen || !distinct_places(a, dfs.seen, dfs.graph)) return NULL;
+    if (!dfs.entry_guard && (!cond || !is_slot(unvisited(cond, call->args, false), dfs.seen)
+                || !only_written_by(stmt->then, call->args, NULL))) return NULL;
+    if (!dfs_loop_stable(a, loop->then, call, dfs)
+            || !dfs_loop_stable(a, loop->inc, call, dfs)
+            || !dfs_loop_stable(a, loop->cond, call, dfs)) return NULL;
+    return call;
+}
+
 static Estimate estimate_loop(Analysis* a, const Node* n) {
     LoopProof proof = {0};
-    const Bound* proven = !n->complexity_iter_off ? while_count(a, n, &proof) : NULL;
+    GraphLoop graph = n->complexity_iter_off ? (GraphLoop){0} : graph_loop(a, n);
+    const Bound* proven = graph.vertices;
+    if (!proven && !n->complexity_iter_off) proven = while_count(a, n, &proof);
     Size iter = local(a->state, n->complexity_iter_off);
     const Bound* count = iter.kind == RANGE ? iter.iterations : extent(a, iter);
     if (!n->complexity_iter_off) count = proven;
@@ -3869,6 +4406,9 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     } else if (!n->complexity_array_loop && iter.exact && iter.number <= 0) count = &zero;
     // 直下の内側ループは、外側の全周回で行の合計長ぶんだけ回る
     const Bound* shared_total = proof.shared ? proof.shared : stepped_total;
+    if (a->loop_context && n == a->loop_context->graph_scan) {
+        count = shared_total = a->loop_context->graph_edges;
+    }
     if (!shared_total) shared_total = row_total(a, origin);
     if (count == &zero) {
         note(a, n, "反復上限 0 回");
@@ -3944,6 +4484,9 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     context.entry = entry;
     context.trips = count;
     context.loop = n;
+    context.dfs_call = count ? forest_call(a, n) : NULL;
+    context.graph_scan = graph.scan;
+    context.graph_edges = graph.edges;
     if (context.index && count && n->range_bind
             && endpoint(range_lo, false) >= 1 && endpoint(range_hi, false) >= 1
             && !a->address_taken && !shared_slot(a, context.index)
@@ -3952,6 +4495,9 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     }
     a->loop_context = &context;
     if (found && count) store_growth(a, n, entry, count, probe_growth(a, n, found));
+    if (graph.heap) {
+        store(a, graph.heap, (Size){.kind = HEAP, .bound = graph.vertices, .growing = true});
+    }
     const Binding* grown_state = a->state;
     // Growth inside this loop is collected apart, then multiplied by its trips.
     Growth* outer = a->growth;
@@ -4663,6 +5209,10 @@ static void bind_parameters(Analysis* a, const Bound** entry) {
 static const Bound* analyze_body(Analysis* a, const Bound* entry) {
     collect_views(a, a->fn->body);
     a->escaped_ranges = escapes_ranges(a->fn->body);
+    Dfs dfs = dfs_function(a, a->fn);
+    if (dfs.seen && !a->parent) {
+        return combine(a, SUM, entry, dfs_work(a, a->fn->body, dfs, true));
+    }
     prove_recursion(a);
     if (a->recursive_call) {
         // 本体の 1 回の解析で全段を表すので、入口の引数の値そのものは使わない
@@ -4810,6 +5360,7 @@ static const char* assumptions_text(Analysis* a) {
         const char* text;
     } conditions[] = {
         {NONNEGATIVE_RANGE_START, "範囲の下端が 0 以上"},
+        {NONNEGATIVE_EDGE_WEIGHTS, "辺の重みが 0 以上"},
     };
     const char* text = NULL;
     for (size_t i = 0; i < sizeof(conditions) / sizeof(*conditions); i++) {
