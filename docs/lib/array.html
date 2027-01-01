@@ -160,6 +160,7 @@
   <tr id="m-cumsum"><td><code>cumsum() -&gt; [T]</code></td><td>先頭から + で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要。プロパティ（<code>a.cumsum</code> とも書ける）</td></tr>
   <tr id="m-scan"><td><code>scan(f: fn(T, T) -&gt; T) -&gt; [T]</code></td><td>先頭要素を種に f を左から適用した途中結果の新しい配列。空配列は空</td></tr>
   <tr id="m-sum"><td><code>sum() -&gt; T</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。<code>[int]</code>・<code>[inf]</code> の空配列では <code>0</code>（常に定義）。プロパティ（<code>a.sum</code> とも書ける）</td></tr>
+  <tr id="m-sum_fn"><td><code>sum(f: fn(T) -&gt; U) -&gt; U</code></td><td>各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせる。中間配列は作らない（<code>a.sum(_ * _)</code>、<code>a.sum(_.len)</code>）。<code>U</code> が <code>int</code>・<code>inf</code> なら空配列は <code>0</code>、それ以外（<code>float</code>・<code>str</code>・<code>mint99</code> など）は <code>sum()</code> と同じく実行時エラー。<code>int</code> の和は <code>sum()</code> と同じく巻き戻る。<code>U</code> が <code>bool</code> ならコンパイルエラー（個数は <code>count_if</code>）。引数が範囲の字面（<code>l..r</code>）か単独の <code>_</code> のときは区間和の範囲と読む</td></tr>
   <tr id="m-sum_range"><td><code>sum(l..r) -&gt; int</code></td><td><code>[int]</code> 専用の区間和。半開区間 [l, r) の和を返す。初回の呼び出しで累積和のキャッシュを作り、以降は O(1)。配列が書き換えられるとキャッシュは自動で無効になり、次回に作り直される。範囲の扱いはスライスと同じ（負の境界は末尾から数え、範囲外は端に丸め、上限が下限以下なら 0）。<code>a.sum(l..=r)</code> や Range 値もそのまま渡せる。<code>[inf]</code> や <code>[str]</code> ではコンパイルエラー</td></tr>
   <tr id="m-min"><td><code>min() -&gt; T / max() -&gt; T</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では実行時エラー（「空の配列の min は取れません」「空の配列の max は取れません」）。debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する。<code>min_by</code> / <code>max_by</code> も同様。プロパティ（<code>a.min</code> / <code>a.max</code> とも書ける）</td></tr>
   <tr id="m-any"><td><code>any() -&gt; bool / any(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td>真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。空配列は <code>false</code>。0引数版は括弧を省略して <code>a.any</code> とも書ける</td></tr>
@@ -288,6 +289,26 @@ b = [3, 1, 2]
 1 2 5 7 9
 1 2 3
 3 1 2</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 関数を渡す sum</figcaption>
+<pre>a = [1, 2, 3, 4]
+&lt;&lt; a.sum(_ * _)
+&lt;&lt; a.filter(_ % 2 == 0).sum(x =&gt; x * 10)
+&lt;&lt; ["ab", "cde"].sum(_.len)
+def half(x: int) -&gt; float:
+    return x / 2.0
+&lt;&lt; a.sum(half)
+e: [int] = []
+&lt;&lt; e.sum(_ * _)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>30
+60
+5
+5
+0</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — pop と区間和</figcaption>

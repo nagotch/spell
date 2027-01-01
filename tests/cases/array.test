@@ -3538,6 +3538,7 @@ run()
 1040000
 
 === sum-fn-empty-int-inf
+# rule: R-ARRAY-SUM-FN
 # 空配列は、f の戻り型が int / inf なら 0
 --- run
 def sq(x: int) -> int:

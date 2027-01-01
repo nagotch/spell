@@ -12509,9 +12509,13 @@ static bool sum_arg_is_range_syntax(const Node* arg) {
     if (!arg) {
         return false;
     }
-    // `l..r` は脱糖で `Range(l, r, incl)` の呼び出しになっている
-    if (arg->kind == ND_FUNCALL && arg->len == 5 && !memcmp(arg->name, "Range", 5)) {
-        return true;
+    // `l..r` は脱糖で範囲クラスの構築呼び出しになっている。明示の構築も同じに扱う
+    if (arg->kind == ND_FUNCALL) {
+        if (arg->range_sugar) {
+            return true;
+        }
+        const Class* range = find_class_by_lang("range");
+        return range && arg->len == range->len && !memcmp(arg->name, range->name, (size_t)range->len);
     }
     // `(l..r).rev` のように範囲を加工した形
     return (arg->kind == ND_MCALL || arg->kind == ND_MEMBER)

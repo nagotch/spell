@@ -356,6 +356,10 @@ PAGES = [
             ("scan(f: fn(T, T) -> T) -> [T]", "先頭要素を種に f を左から適用した途中結果の新しい配列。空配列は空", "scan"),
             ("sum() -> T", "全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。"
              "<code>[int]</code>・<code>[inf]</code> の空配列では <code>0</code>（常に定義）。プロパティ（<code>a.sum</code> とも書ける）", "sum"),
+            ("sum(f: fn(T) -> U) -> U", "各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせる。中間配列は作らない（<code>a.sum(_ * _)</code>、<code>a.sum(_.len)</code>）。"
+             "<code>U</code> が <code>int</code>・<code>inf</code> なら空配列は <code>0</code>、それ以外（<code>float</code>・<code>str</code>・<code>mint99</code> など）は <code>sum()</code> と同じく実行時エラー。"
+             "<code>int</code> の和は <code>sum()</code> と同じく巻き戻る。<code>U</code> が <code>bool</code> ならコンパイルエラー（個数は <code>count_if</code>）。"
+             "引数が範囲の字面（<code>l..r</code>）か単独の <code>_</code> のときは区間和の範囲と読む", "sum_fn"),
             ("sum(l..r) -> int", "<code>[int]</code> 専用の区間和。半開区間 [l, r) の和を返す。初回の呼び出しで累積和のキャッシュを作り、"
              "以降は O(1)。配列が書き換えられるとキャッシュは自動で無効になり、次回に作り直される。"
              "範囲の扱いはスライスと同じ（負の境界は末尾から数え、範囲外は端に丸め、上限が下限以下なら 0）。"
@@ -444,6 +448,21 @@ PAGES = [
             "title": "sort / sum / min / max / count",
             "code": "a = [5, 2, 9, 1, 7]\n<< a.sum()\n<< a.min()\n<< a.max()\n<< a.count(2)\na.sort()\n<< a\nb = [3, 1, 2]\n<< b.sorted()\n<< b",
             "stdout": "24\n1\n9\n1\n1 2 5 7 9\n1 2 3\n3 1 2\n",
+        }),
+        ("example", {
+            "title": "関数を渡す sum",
+            "code": (
+                "a = [1, 2, 3, 4]\n"
+                "<< a.sum(_ * _)\n"
+                "<< a.filter(_ % 2 == 0).sum(x => x * 10)\n"
+                "<< [\"ab\", \"cde\"].sum(_.len)\n"
+                "def half(x: int) -> float:\n"
+                "    return x / 2.0\n"
+                "<< a.sum(half)\n"
+                "e: [int] = []\n"
+                "<< e.sum(_ * _)"
+            ),
+            "stdout": "30\n60\n5\n5\n0\n",
         }),
         ("example", {
             "title": "pop と区間和",
