@@ -262,7 +262,7 @@ def render_block(block):
         return f'<p class="{kind}">{block[1]}</p>'
     if kind == "fine":
         inner = "\n".join(render_block(b) for b in block[2])
-        return f'<details class="fine">\n<summary>{block[1]}</summary>\n{inner}\n</details>'
+        return f'<details class="detail-box">\n<summary>{block[1]}</summary>\n{inner}\n</details>'
     if kind == "ul":
         items = "\n".join(f'  <li>{it}</li>' for it in block[1])
         return f'<ul>\n{items}\n</ul>'

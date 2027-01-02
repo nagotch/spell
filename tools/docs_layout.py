@@ -28,6 +28,7 @@ NAV = [
     ("index.html", "概要"),
     ("guide.html", "言語ツアー"),
     ("reference.html", "リファレンス"),
+    ("cli.html", "実行と提出"),
     ("grammar.html", "文法書"),
     ("lib/index.html", "ライブラリ"),
     ("sugar.html", "糖衣集"),

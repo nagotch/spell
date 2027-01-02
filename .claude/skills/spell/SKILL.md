@@ -39,7 +39,7 @@ spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 
 - `src/std/*.sp` — 組み込み型・関数の実装。挙動の正本（`src/prelude.sp` はこれらの import のみ）
 - `docs/lib/<名前>.html` — 型・関数ごとのリファレンス
-- `docs/reference.html` — 言語仕様（文法、スコープ、入出力）、`docs/sugar.html` — 糖衣の一覧
+- `docs/reference.html` — 言語仕様（文法、スコープ、入出力）、`docs/sugar.html` — 糖衣の一覧、`docs/cli.html` — 実行・提出・計算量の見積もり
 - `docs/language-design.md` は設計メモで、未実装や旧仕様を含む。検索対象に含めない
 
 ## Python との違い（先に読む）

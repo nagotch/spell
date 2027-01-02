@@ -21,6 +21,7 @@
     <a href="index.html" class="here">概要</a>
     <a href="guide.html">言語ツアー</a>
     <a href="reference.html">リファレンス</a>
+    <a href="cli.html">実行と提出</a>
     <a href="grammar.html">文法書</a>
     <a href="lib/index.html">ライブラリ</a>
     <a href="sugar.html">糖衣集</a>
@@ -43,6 +44,7 @@
     <li><a href="index.html" class="here">概要</a></li>
     <li><a href="guide.html">言語ツアー</a></li>
     <li><a href="reference.html">リファレンス</a></li>
+    <li><a href="cli.html">実行と提出</a></li>
     <li><a href="grammar.html">文法書</a></li>
     <li><a href="lib/index.html">ライブラリ</a></li>
     <li><a href="sugar.html">糖衣集</a></li>
@@ -90,14 +92,14 @@
   コンパイルしてすぐ実行します。初回のコンパイルには <code>clang</code> と <code>lld</code> を使用し、実行ファイルは
   <code>~/.cache/spell/</code> に保存されます。実行モードでは <code>debug()</code> と位置付きの実行時エラーが有効です。
   制限時間は既定5秒で、<code>--timeout 0</code> で無制限にできます。
-  詳細は<a href="reference.html#search-実行モード">実行モード</a>を参照してください。
+  詳細は<a href="cli.html#run">実行モード</a>を参照してください。
 </p>
 <p>実行ファイルを保存するには <code>spell -o hello hello.sp</code> を使います。提出用の LLVM IR を出力するには <code>--submit -S</code> を使います（<code>-S</code> だけなら読める形の IR になります）。</p>
 
 <pre class="plain">spell --submit -S hello.sp   # hello.ll ができる（AtCoder では「LLVM IR (Clang)」で提出）</pre>
 <p>
   x86-64 アセンブリを直接出す従来のバックエンドは <code>--backend=asm</code> で使えます。
-  詳細は<a href="reference.html#search-バックエンドと提出">バックエンドと提出</a>を参照してください。
+  詳細は<a href="cli.html#submit">バックエンドと提出</a>を参照してください。
 </p>
 
 <p class="note">
@@ -168,33 +170,38 @@
     <span class="tt">リファレンス</span>
     <span class="td">全機能の一覧。値と型、演算子、組み込み型とメソッド、ダンダープロトコル、入出力の形を引くためのページです。</span>
   </a>
-  <a href="grammar.html">
+  <a href="cli.html">
     <span class="tno">C</span>
+    <span class="tt">実行と提出</span>
+    <span class="td">コンパイルと実行の指定、AtCoder への提出、debug と submit の違い、計算量の見積もり。</span>
+  </a>
+  <a href="grammar.html">
+    <span class="tno">D</span>
     <span class="tt">文法書</span>
     <span class="td">字句規則と構文の EBNF。インデントや改行などの境界条件の注記つきで、規則名から定義へ移動できます。</span>
   </a>
   <a href="lib/index.html">
-    <span class="tno">D</span>
+    <span class="tno">E</span>
     <span class="tt">ライブラリ</span>
     <span class="td">prelude の型と関数、およびコンパイラ組み込みの個別ページです。使い方と実行確認済みの例を、サイト内検索で引けます。</span>
   </a>
   <a href="sugar.html">
-    <span class="tno">E</span>
+    <span class="tno">F</span>
     <span class="tt">糖衣集</span>
     <span class="td">糖衣構文だけを集めた一覧。各糖衣について、記号形とそれが書き換わる正規形を対応させます。</span>
   </a>
   <a href="method-chain.html">
-    <span class="tno">F</span>
+    <span class="tno">G</span>
     <span class="tt">チェーン集</span>
     <span class="td">競プロでよく使うメソッドチェーンのまとめ。配列・文字列・グリッドの操作、定番レシピ、破壊的メソッドとの区別を扱います。</span>
   </a>
   <a href="editor.html">
-    <span class="tno">G</span>
+    <span class="tno">H</span>
     <span class="tt">エディタ連携</span>
     <span class="td">言語サーバー spell-lsp と NeoVim の設定。診断が編集のたびに返ります。</span>
   </a>
   <a href="https://github.com/nagotch/spell/blob/main/docs/language-design.md">
-    <span class="tno">H</span>
+    <span class="tno">I</span>
     <span class="tt">設計メモ</span>
     <span class="td">言語設計の決定事項とその理由の記録です。仕様の背景を知りたいときに。</span>
   </a>

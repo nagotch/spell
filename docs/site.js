@@ -236,7 +236,7 @@
     if (reveal(target)) target.scrollIntoView();
   });
 
-  const fine = [...main.querySelectorAll("details.fine")];
+  const fine = [...main.querySelectorAll("details.detail-box")];
   if (fine.length) {
     const button = element("button", "fine-toggle", "細則をすべて開く");
     button.type = "button";
