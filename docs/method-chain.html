@@ -132,7 +132,7 @@ b = a
 <table>
   <tr><th>書き方</th><th>意味</th><th>向く場面</th></tr>
   <tr><td><code>_ * 2</code></td><td><code>x =&gt; x * 2</code> と同じ</td><td>引数が1つの短い式</td></tr>
-  <tr><td><code>_1 + _2</code></td><td><code>(x, y) =&gt; x + y</code> と同じ</td><td>比較関数や <code>scan</code></td></tr>
+  <tr><td><code>_1 + _2</code></td><td><code>(x, y) =&gt; x + y</code> と同じ</td><td>比較関数や <code>scan</code>、<a href="#chain-indexed">添え字と要素</a></td></tr>
   <tr><td><code>p =&gt; p[1] * p[0]</code></td><td>名前つきの式ラムダ</td><td>同じ引数を何度も使う、入れ子にする</td></tr>
   <tr><td><code>score</code></td><td>関数名をそのまま渡す</td><td>処理に名前を付けたい</td></tr>
   <tr><td><code>x =&gt;:</code> とインデント</td><td>複数文のラムダ（<code>return</code> が必要）</td><td>分岐や途中の変数が要る</td></tr>
@@ -252,6 +252,35 @@ print([a[i] for i in (0..a.len).step(2)])</pre>
 0 10 30 60 100 150
 10 30 50</pre>
 </figure>
+
+<h3 id="chain-indexed">添え字と一緒に扱う</h3>
+<p>
+  <code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>sum</code> に 2 引数の関数を渡すと、
+  <strong>(0 始まりの添え字, 要素)</strong> を受け取ります。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [5, 2, 8, 1, 9]
+print(a.filter((i, x) =&gt; i % 2 == 0))
+print(a.map((i, x) =&gt; x + i))
+print(a.map(_1 * _2))
+print(a.filter(_1 % 2 == 0 &amp;&amp; _2 &gt; 5))
+print(a.count_if((i, x) =&gt; x &gt; i), a.sum((i, x) =&gt; i * x))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>5 8 9
+5 3 10 4 13
+0 2 16 3 36
+8 9
+4 57</pre>
+</figure>
+<p>
+  <strong>注意</strong>: プレースホルダは番号の最大が引数の個数です。<code>_1</code> だけ（や <code>_</code>）の式は 1 引数扱いになり、<code>_1</code> は添え字ではなく要素です。
+  添え字だけを使うときは <code>a.map((i, x) =&gt; i)</code> と書きます。
+</p>
 
 <h3 id="chain-sequence">連番の配列を作る</h3>
 <p>

@@ -484,3 +484,7 @@ SP
 grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
 grep '時間 .*収まりそう' actual
 
+=== indexed-hof-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_indexed_hof.py"
+

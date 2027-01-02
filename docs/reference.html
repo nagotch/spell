@@ -1813,6 +1813,7 @@ A ab</pre>
   <tr><td><code>sort_with(cmp)</code> / <code>sorted_with(cmp)</code></td><td>比較関数 <code>cmp(a, b) -&gt; bool</code>（左が厳密に前なら真、C++ 式）で安定ソートする（下記）。<code>sort_with</code> は破壊的、<code>sorted_with</code> は新しい配列を返す</td></tr>
   <tr data-rule="R-ARRAY-SUM-EMPTY"><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。<code>[int]</code> と <code>[inf]</code> の空配列では <code>0</code> を返します（常に定義）</td></tr>
   <tr data-rule="R-ARRAY-SUM-FN"><td><code>sum(f)</code></td><td>各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせます。中間配列は作りません。<code>f</code> の戻り型が <code>int</code> / <code>inf</code> なら空配列は <code>0</code>、それ以外は <code>sum()</code> と同じ範囲外の実行時エラーです（下記）</td></tr>
+  <tr data-rule="R-ARRAY-INDEXED-HOF"><td><code>map</code> / <code>filter</code> / <code>count_if</code> / <code>any</code> / <code>all</code> / <code>sum</code> に <code>(i, x)</code> の関数</td><td><code>fn(int, T)</code> の関数を渡すと、第 1 引数に 0 始まりの添え字、第 2 引数に要素が渡ります（下記）</td></tr>
   <tr><td><code>sum(l..r)</code></td><td><code>[int]</code> 専用の区間和（下記）。半開区間 [l, r) の和を、累積和キャッシュで返す</td></tr>
   <tr><td><code>min()</code> / <code>max()</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では実行時エラー「空の配列の min は取れません」（max も同様）</td></tr>
   <tr><td><code>min_by(key)</code> / <code>max_by(key)</code></td><td>キー関数 <code>key</code> の値が最小・最大の要素（下記）。同点時は先に現れた要素。空の配列では <code>min()</code> / <code>max()</code> と同じ実行時エラー</td></tr>
@@ -1961,6 +1962,32 @@ print(w.sum())</pre>
 3 1 2
 apple banana cherry
 applebananacherry</pre>
+</figure>
+
+<p>
+  <strong>添え字を受ける関数</strong> <code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>sum</code> は、
+  要素だけを受ける関数と、<code>(添え字, 要素)</code> を受ける 2 引数の関数のどちらも取れます。どちらになるかは関数の引数の個数で決まります。
+</p>
+<ul>
+  <li>ラムダ（<code>a.filter((i, x) =&gt; i % 2 == 0)</code>、<code>(i, x) =&gt;:</code>）と、関数名・関数型の値（<code>a.map(f)</code>）が使えます。引数の型は推論します。同じ名前に 1 引数と 2 引数の定義があり、1 引数版が要素を受けられるなら、1 引数版を使います。</li>
+  <li>プレースホルダは番号の最大が引数の個数です。<code>a.map(_1 + _2)</code> は <code>(i, x) =&gt; i + x</code> です。<code>_</code> や <code>_1</code> だけの式は 1 引数なので、<code>_1</code> は要素を指します。</li>
+  <li><code>a.sum(_)</code> や <code>a.sum(_2)</code> のような単独のプレースホルダは、区間和の範囲と読みます（下記の <code>sum(f)</code> と同じ）。</li>
+  <li>添え字は、そのメソッドを呼んだ配列での位置です。<code>a.filter(p).map((i, x) =&gt; i)</code> の <code>i</code> は絞り込んだ後の位置です。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — 添え字を受ける関数</figcaption>
+<pre>a = [5, 2, 8, 1, 9]
+print(a.filter((i, x) =&gt; i % 2 == 0))
+print(a.map(_1 * _2))
+print(a.any((i, x) =&gt; x == i), a.all((i, x) =&gt; x &gt; i), a.sum((i, x) =&gt; i * x))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>5 8 9
+0 2 16 3 36
+false false 57</pre>
 </figure>
 
 <p>

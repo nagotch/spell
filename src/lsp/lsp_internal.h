@@ -348,14 +348,18 @@ char* lsp_semantic_tokens_result(const char* text, const LspSemToken* tokens, lo
                                  bool client_prefers_utf8);
 
 // `a.sum(f)` は和が int / inf のとき内部名の本体（__sum_int / __sum_inf）に
-// 解決される。利用者へは書いた名前の `sum` として見せる
+// 解決される。利用者へは書いた名前の `sum` のうち、f の引数の個数が同じ定義
+// として見せる
 static inline Function* lsp_written_method(Function* fn) {
     if (!fn || !fn->from_prelude || !fn->klass || fn->len != 9
             || (memcmp(fn->name, "__sum_int", 9) && memcmp(fn->name, "__sum_inf", 9))) {
         return fn;
     }
     for (Function* f = fn_index_bucket("sum", 3); f; f = f->name_next) {
-        if (f->klass == fn->klass && f->len == 3 && !memcmp(f->name, "sum", 3)) {
+        if (f->klass == fn->klass && f->len == 3 && !memcmp(f->name, "sum", 3)
+                && f->nparams == 2 && f->param_types[1] && fn->param_types[1]
+                && f->param_types[1]->kind == TY_FUNC && fn->param_types[1]->kind == TY_FUNC
+                && f->param_types[1]->func_nparams == fn->param_types[1]->func_nparams) {
             return f;
         }
     }

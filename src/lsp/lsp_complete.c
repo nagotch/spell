@@ -304,6 +304,7 @@ typedef struct {
     int active;             // 何番目の引数か
     const char* named;      // `name=` 形なら name
     int named_len;
+    int lambda_params;      // 引数が `(a, b) =>` で始まれば仮引数の個数
     bool parameter_offsets;
 } ProbeArg;
 
@@ -824,6 +825,23 @@ typedef struct {
 } Signatures;
 
 // label の引数リストを切り出して、JSON の署名を 1 つ足す
+// `fn(int, T) -> U` のような関数型を含む仮引数の、関数が取る引数の個数
+static int function_parameter_arity(const char* from, const char* end) {
+    const char* fn = from;
+    while (fn + 3 <= end && strncmp(fn, "fn(", 3)) fn++;
+    if (fn + 3 > end) return 0;
+    int depth = 0, commas = 0;
+    const char* c = fn + 3;
+    if (c < end && *c == ')') return 0;
+    for (; c < end; c++) {
+        if (*c == '(' || *c == '[' || *c == '<') depth++;
+        else if (*c == ']' || (*c == '>' && c[-1] != '-') || (*c == ')' && depth > 0)) depth--;
+        else if (*c == ')') break;
+        else if (*c == ',' && depth == 0) commas++;
+    }
+    return commas + 1;
+}
+
 static void add_signature(Signatures* s, const char* label, const char* doc) {
     for (long i = 0; i < s->nlabels; i++) {
         if (!strcmp(s->labels[i], label)) return;
@@ -831,6 +849,7 @@ static void add_signature(Signatures* s, const char* label, const char* doc) {
     s->labels = realloc(s->labels, (size_t)(s->nlabels + 1) * sizeof(char*));
     s->labels[s->nlabels++] = strdup(label);
     Buf params = {0};
+    int arity = 0; // いま入力している仮引数が取る関数の引数の個数
     int nparams = 0, rest = -1, named = -1;
     int depth = 0;
     const char* open = label;
@@ -854,6 +873,7 @@ static void add_signature(Signatures* s, const char* label, const char* doc) {
                 const char* from = start;
                 while (from < c && *from == ' ') from++;
                 if (from < c) {
+                    if (nparams == s->arg->active) arity = function_parameter_arity(from, c);
                     buf_adds(&params, nparams ? ",{\"label\":" : "{\"label\":");
                     if (s->arg->parameter_offsets) {
                         long begin = lsp_col_units(label, 0, from - label, false);
@@ -885,8 +905,10 @@ static void add_signature(Signatures* s, const char* label, const char* doc) {
     int active = s->arg->active;
     if (named >= 0) active = named;
     else if (rest >= 0 && active > rest) active = rest;
-    // 名前が一致する署名を優先し、次に引数の位置が収まる最初の署名を選ぶ
-    int match = named >= 0 ? 2 : active < nparams ? 1 : 0;
+    // 名前が一致する署名を優先し、次に引数の位置が収まる最初の署名を選ぶ。
+    // ラムダを書いていれば、仮引数の個数が合う署名を先にする
+    int match = named >= 0 ? 3 : active < nparams ? 1 : 0;
+    if (match == 1 && s->arg->lambda_params && arity == s->arg->lambda_params) match = 2;
     if (match > s->match) {
         s->match = match;
         s->active_signature = s->count;
@@ -1179,6 +1201,26 @@ static int count_arguments(const char* text, const char* code, long open, long o
     return commas;
 }
 
+// at から `(a, b) =>` の形のラムダが始まっていれば仮引数の個数、違えば 0
+static int lambda_head_params(const char* text, const char* code, long at, long off) {
+    if (at >= off || text[at] != '(') return 0;
+    int depth = 0, commas = 0;
+    for (long i = at + 1; i < off; i++) {
+        if (!code[i]) continue;
+        char c = text[i];
+        if (c == '(' || c == '[' || c == '<') depth++;
+        else if (c == ']' || (c == '>' && text[i - 1] != '-') || (c == ')' && depth > 0)) depth--;
+        else if (c == ',' && depth == 0) commas++;
+        else if (c == ')') {
+            long next = i + 1;
+            while (next < off && (text[next] == ' ' || text[next] == '\t')) next++;
+            bool arrow = next + 1 < off && (text[next] == '=' || text[next] == '-') && text[next + 1] == '>';
+            return arrow ? commas + 1 : 0;
+        }
+    }
+    return 0;
+}
+
 char* lsp_signature_help(const char* text, long off, const LspDocInfo* info, bool parameter_offsets) {
     char* code = calloc((size_t)off + 1, 1);
     LspLexState st;
@@ -1225,6 +1267,7 @@ char* lsp_signature_help(const char* text, long off, const LspDocInfo* info, boo
             arg.named = text + arg_start;
             arg.named_len = (int)(n - arg_start);
         }
+        arg.lambda_params = lambda_head_params(text, code, arg_start, off);
         // 呼び出し全体を仮の識別子に置き換える
         char* probe = build_probe(text, start, off, false);
         arg.text = probe;

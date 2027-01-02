@@ -312,6 +312,7 @@ true true 3 2
 - 生成: `[0] * n` / `[0; n]`、連番は `iota(n)` / `iota(l, r)` か `(0..n).rev.to_array`、`[[0] * w for _ in h]` / `[[0] * w] * h`（行は独立）、空は `a: [int] = []`
 - `map` `filter` `count_if` `find_if`（無ければ -1）`any(pred)` `all(pred)` `sorted_by` `sorted_with` `min_by` `max_by` は関数を取る。
   `_ * 2`、`_1 + _2`、`x => ...`、関数名のどれでも渡せる。`scan(f)` は累積
+- `map` `filter` `count_if` `any` `all` `sum` は (添え字, 要素) を受ける 2 引数の関数も取る（`a.filter((i, x) => i % 2 == 0)`、`a.map(_1 * _2)`）。`_1` だけの式は 1 引数扱いで、要素を指す
 - `sum` は空配列で 0。空の `min` / `max` は実行時エラー
 - 変換して足すなら `a.sum(_ * _)` / `a.sum(f)`（中間配列を作らない。`map(f).sum` より短い）
 - `sort()` は不安定。順序を保つなら `sort_by(key)` / `sort_with(cmp)`（`cmp` は「a が厳密に前なら true」）

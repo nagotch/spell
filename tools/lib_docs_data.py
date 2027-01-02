@@ -367,6 +367,8 @@ PAGES = [
              "<code>U</code> が <code>int</code>・<code>inf</code> なら空配列は <code>0</code>、それ以外（<code>float</code>・<code>str</code>・<code>mint99</code> など）は <code>sum()</code> と同じく実行時エラー。"
              "<code>int</code> の和は <code>sum()</code> と同じく巻き戻る。<code>U</code> が <code>bool</code> ならコンパイルエラー（個数は <code>count_if</code>）。"
              "引数が範囲の字面（<code>l..r</code>）か単独の <code>_</code> のときは区間和の範囲と読む", "sum_fn"),
+            ("sum(f: fn(int, T) -> U) -> U", "<code>f(添え字, 要素)</code> の値を足し合わせる（<code>a.sum((i, x) =&gt; i * x)</code>、<code>a.sum(_1 * _2)</code>）。添え字は 0 始まり。"
+             "空配列・<code>bool</code>・巻き戻りの扱いは <code>sum(f)</code> の 1 引数版と同じ", "sum_indexed"),
             ("sum(l..r) -> int", "<code>[int]</code> 専用の区間和。半開区間 [l, r) の和を返す。初回の呼び出しで累積和のキャッシュを作り、"
              "以降は O(1)。配列が書き換えられるとキャッシュは自動で無効になり、次回に作り直される。"
              "範囲の扱いはスライスと同じ（負の境界は末尾から数え、範囲外は端に丸め、上限が下限以下なら 0）。"
@@ -375,8 +377,8 @@ PAGES = [
              "空の配列では実行時エラー（「空の配列の min は取れません」「空の配列の max は取れません」）。"
              "debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する。"
              "<code>min_by</code> / <code>max_by</code> も同様。プロパティ（<code>a.min</code> / <code>a.max</code> とも書ける）", "min"),
-            ("any() -> bool / any(pred: fn(T) -> bool) -> bool", "真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。空配列は <code>false</code>。0引数版は括弧を省略して <code>a.any</code> とも書ける", "any"),
-            ("all() -> bool / all(pred: fn(T) -> bool) -> bool", "全要素が真とみなせるか（または <code>pred</code> を満たすか）を短絡評価で返す。空配列は <code>true</code>。0引数版は括弧を省略して <code>a.all</code> とも書ける", "all"),
+            ("any() -> bool / any(pred: fn(T) -> bool) -> bool / any(pred: fn(int, T) -> bool) -> bool", "真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。空配列は <code>false</code>。0引数版は括弧を省略して <code>a.any</code> とも書ける。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "any"),
+            ("all() -> bool / all(pred: fn(T) -> bool) -> bool / all(pred: fn(int, T) -> bool) -> bool", "全要素が真とみなせるか（または <code>pred</code> を満たすか）を短絡評価で返す。空配列は <code>true</code>。0引数版は括弧を省略して <code>a.all</code> とも書ける。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "all"),
             ("count(v: T) -> int", "<code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する", "count"),
             ("__contains__(v: T) -> bool", "<code>v</code> と等しい要素があるかどうか"
              "（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する", "in"),
@@ -395,11 +397,18 @@ PAGES = [
             ("sorted_with(cmp: fn(T, T) -> bool) -> [T]", "比較関数 <code>cmp</code> で安定ソートした新しい配列。最悪 O(n log n)", "sorted_with"),
             ("min_by(key: fn(T) -> U) -> T / max_by(key: fn(T) -> U) -> T", "キー関数の値が最小・最大の要素。同点時は先に現れた要素。"
              "<code>key</code> は各要素について1回だけ評価される。空の配列では <code>min()</code> / <code>max()</code> と同じ実行時エラー", "min_by"),
-            ("map(f: fn(T) -> U) -> [U]", "各要素へ <code>f</code> を適用した結果を元の順で集めた新しい配列。<code>void</code> を返す関数は渡せない", "map"),
-            ("filter(pred: fn(T) -> bool) -> [T]", "<code>pred</code> を満たす要素だけを元の順で集めた新しい配列", "filter"),
-            ("count_if(pred: fn(T) -> bool) -> int", "<code>pred</code> を満たす要素の個数", "count_if"),
+            ("map(f: fn(T) -> U) -> [U] / map(f: fn(int, T) -> U) -> [U]", "各要素へ <code>f</code> を適用した結果を元の順で集めた新しい配列。<code>void</code> を返す関数は渡せない。<code>f</code> を 2 引数にすると (添え字, 要素) を受ける（下記）", "map"),
+            ("filter(pred: fn(T) -> bool) -> [T] / filter(pred: fn(int, T) -> bool) -> [T]", "<code>pred</code> を満たす要素だけを元の順で集めた新しい配列。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける（下記）", "filter"),
+            ("count_if(pred: fn(T) -> bool) -> int / count_if(pred: fn(int, T) -> bool) -> int", "<code>pred</code> を満たす要素の個数。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "count_if"),
             ("find_if(pred: fn(T) -> bool) -> int", "<code>pred</code> を満たす最初の要素の0始まりの添字（短絡評価）。見つからなければ <code>-1</code>", "find_if"),
         ]),
+        ("h2", "添え字を受ける関数"),
+        ("p", "<code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>sum</code> には、"
+              "要素だけを受ける関数のほかに、<code>(添え字, 要素)</code> を受ける 2 引数の関数を渡せます。添え字は 0 始まりの <code>int</code> です。"
+              "2 引数のラムダ <code>(i, x) =&gt; ...</code>、複数文の <code>(i, x) =&gt;:</code>、関数名や関数型の値が使え、引数の型は推論されます。"
+              "プレースホルダは番号の最大が引数の個数になり、<code>_1</code> が添え字、<code>_2</code> が要素です。"
+              "<code>_</code> や <code>_1</code> だけの式は 1 引数なので <code>_1</code> は要素を指します（添え字だけを使うなら <code>(i, x) =&gt; i</code> と書きます）。"
+              "<code>filter</code> の後ろの <code>map</code> などが受ける添え字は、絞り込んだ後の配列での位置です。"),
         ("h2", "添え字の範囲"),
         ("p", "通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から "
               "<code>n - 1</code> までです。負の添え字は末尾から数え（<code>a[-1]</code> は最後の要素、"
@@ -490,6 +499,18 @@ PAGES = [
                 "<< e.sum(_ * _)"
             ),
             "stdout": "30\n60\n5\n5\n0\n",
+        }),
+        ("example", {
+            "title": "添え字を受ける関数",
+            "code": (
+                "a = [5, 2, 8, 1, 9]\n"
+                "<< a.filter((i, x) => i % 2 == 0)\n"
+                "<< a.map(_1 * _2)\n"
+                "<< a.count_if((i, x) => x > i)\n"
+                "<< a.sum((i, x) => i * x)\n"
+                "<< a.filter(_ > 2).map((i, x) => i * 100 + x)"
+            ),
+            "stdout": "5 8 9\n0 2 16 3 36\n4\n57\n5 108 209\n",
         }),
         ("example", {
             "title": "pop と区間和",
