@@ -1322,6 +1322,7 @@ static void annot_array_iadd(Node* n, AnnotScan* as) {
         }
     }
     n->iadd_inplace = true;
+    n->right_child->iadd_inplace = true;
     // `rw self` が古いブロックの要素の場所を指したままかもしれない（append と同じ）
     n->iadd_free_old = free_old && !effect_slot_borrowed(n->left_child->type->elem);
     n->drop_old = false;

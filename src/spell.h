@@ -972,6 +972,7 @@ struct Node {
     // x の古いブロックを指す別名が無いこと（drop.c）を確かめた印。iadd_free_old は
     // 成長時に古いブロックを解放してよい
     bool iadd_candidate;
+    // 追記にする `+=` の代入と、その呼ばれない `__add__`
     bool iadd_inplace;
     bool iadd_free_old;
     // 借用ループ変数への `+=` で、書き戻しの複製が要らないもの。反復対象の根（loops.c）

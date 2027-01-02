@@ -1512,6 +1512,8 @@ static const Node* dfs_written(Analysis* a, const Node* n);
 static const Bound* dfs_call_work(Analysis* a, const Node* call, const Function* f);
 
 static unsigned node_effects(Analysis* a, const Node* n) {
+    // 追記になった `+=` の `__add__` は呼ばれない。書き込み先は代入の側で扱う
+    if (n->iadd_inplace) return 0;
     Operation op = operation(a, n);
     if (node_has_pure_dict_lookup(a, n)) return 0;
     unsigned budget = 4096;
@@ -1648,7 +1650,9 @@ static int merge_depth(int old, int new) {
  * 長さを保ち、内側の要約だけを落とす。ほかの別名は長さも忘れる。
  * straight なら本体の 1 回の書き込みとして、行の要約を伸ばす。replaced は置き換えた
  * 値で、NULL なら 1 要素の追記。straight でなければ（ループ入口の忘却）落とす。 */
-static void mutate(Analysis* a, Path path, bool straight, const Size* replaced) {
+// straight で置き換えが無い書き込みは、長さを added だけ伸ばす
+static void mutate(Analysis* a, Path path, bool straight, const Size* replaced,
+        const Bound* added) {
     if (wild_root(a, path.root)) {
         unsigned kinds = 1u << ARRAY;
         if (path.root) kinds |= (1u << lookup(a->state, path.root).kind) & AGGREGATES;
@@ -1677,14 +1681,14 @@ static void mutate(Analysis* a, Path path, bool straight, const Size* replaced) 
         if (!informative(s)) continue;
         Size kept = {.kind = s.kind, .pure_factory = s.kind == DICT && s.pure_factory};
         if (v->rel == 0 && straight && !replaced) {
-            kept.bound = combine(a, SUM, s.bound, &one);
+            kept.bound = combine(a, SUM, s.bound, added);
             kept.growing = s.growing;
         } else if (v->rel >= 1) {
             kept = s;
             kept.element = NULL;
             kept.total = NULL;
             if (straight && v->rel == 1 && s.element) {
-                const Bound* row = replaced ? replaced->bound : &one;
+                const Bound* row = replaced ? replaced->bound : added;
                 Size element = {.kind = s.element->kind, .growing = s.element->growing,
                     .bound = combine(a, replaced ? MAXIMUM : SUM, s.element->bound, row)};
                 kept.element = save_size(a, element);
@@ -1712,7 +1716,7 @@ static void forget_write(Analysis* a, const Node* target) {
         Size value = lookup(a->state, target);
         if (informative(value)) store(a, target, (Size){.kind = value.kind});
     } else if (target && target->kind == ND_INDEX && target->type && target->type->kind == TY_ARRAY) {
-        mutate(a, place_path(target), false, NULL);
+        mutate(a, place_path(target), false, NULL, &one);
     } else if (target && target->kind == ND_INDEX && str_type(target->type)) {
         // The array keeps its length, but its longest string may have changed.
         forget_elements(a, STRING, written_root(a, target));
@@ -1752,10 +1756,10 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
     for (const Node* n = list; n; n = n->next) {
         if (ignored_debug(n) || n->constraint_debug || n->kind == ND_INPUT_CONSTRAINT) continue;
         if (n->kind == ND_ASSIGN || n->kind == ND_APPEND) {
-            if (n->kind == ND_APPEND) {
+            if (n->kind == ND_APPEND || n->iadd_inplace) {
                 Path path = place_path(n->left_child);
                 resize(a, path.root);
-                mutate(a, path, false, NULL);
+                mutate(a, path, false, NULL, &one);
             } else if (!input_element(n)) forget_write(a, n->left_child);
             if (rw_slot(a, n->left_child) ||
                     (!variable(n->left_child) && n->left_child && n->left_child->kind != ND_INDEX
@@ -1764,7 +1768,7 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
             }
         } else if (is_call(n)) {
             Operation op = operation(a, n);
-            if (inserts(op)) mutate(a, place_path(n->left_child), false, NULL);
+            if (inserts(op)) mutate(a, place_path(n->left_child), false, NULL, &one);
             const Node* seen = op == UNMODELED ? dfs_written(a, n) : NULL;
             if (seen) forget_elements(a, SCALAR, seen);
             unsigned call_changes = node_effects(a, n);
@@ -2770,7 +2774,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     }
     if (effects) invalidate(a, effects, effects == AGGREGATES,
             effects == AGGREGATES && a->address_taken);
-    if (inserts(op)) mutate(a, place_path(n->left_child), true, NULL);
+    if (inserts(op)) mutate(a, place_path(n->left_child), true, NULL, &one);
     if ((op == EMPTY || op == DSU_NEW || op == RANGE_NEW || op == STRING_NEW) && method) {
         invalidate(a, AGGREGATES, false, false);
     }
@@ -3304,6 +3308,32 @@ static bool sized_elements(const Type* t) {
         && (str_type(t->elem) || t->elem->kind == TY_ARRAY);
 }
 
+/* `v += x` は x の要素を末尾へ足す。足す量は x の大きさで決まる。 */
+static void record_extension(Analysis* a, const Node* n) {
+    Path path = place_path(n->left_child);
+    if (!path.root) return;
+    const Node* key = canonical(a, path.root);
+    Analysis probe = *a; // size the operand again without reporting it twice
+    probe.growth = NULL;
+    probe.notes = NULL;
+    probe.note_tail = &probe.notes;
+    for (Growth* g = a->growth; g; g = g->next) {
+        if (!same_slot(&g->key, key)) continue;
+        Size added = estimate(&probe, n->right_child->args).size;
+        if (path.depth) {
+            g->inner = combine(a, SUM, g->inner, added.bound);
+            g->total = combine(a, SUM, g->total, added.bound);
+        } else {
+            g->count = combine(a, SUM, g->count, added.bound);
+            if (sized_elements(g->key.type)) {
+                g->total = combine(a, SUM, g->total, total_bytes(a, added));
+                g->element = combine(a, MAXIMUM, g->element, element_bound(added));
+            }
+        }
+    }
+    a->allocations = probe.allocations;
+}
+
 /* Record the size added by one `v = v + x`, `v <- x`, `v[i] <- x` or `v[i] = row`
  * while probing. */
 static void record_growth(Analysis* a, const Node* n) {
@@ -3319,6 +3349,10 @@ static void record_growth(Analysis* a, const Node* n) {
         return;
     }
     if (n->kind != ND_ASSIGN && n->kind != ND_APPEND) return;
+    if (n->kind == ND_ASSIGN && n->iadd_inplace) {
+        record_extension(a, n);
+        return;
+    }
     const Node* target = n->left_child;
     if (!target) return;
     Path path = place_path(target);
@@ -3404,6 +3438,13 @@ static void find_accumulators(Analysis* a, const Node* list, Growth** found, Gro
             if (variable(n->right_child)) candidate(a, bad, n->right_child);
         } else if (n->kind == ND_ASSIGN && temporary(target)) {
             track_temporary(a, n);
+        } else if (n->kind == ND_ASSIGN && n->iadd_inplace) {
+            Path path = place_path(target);
+            mutated(a, writes, path.root);
+            // 行への追記は、行の長さも追う配列だけが累積になる
+            bool grows = !path.depth || (path.depth == 1 && path.root
+                && sized_elements(path.root->type) && path.root->type->elem->kind == TY_ARRAY);
+            if (path.root) candidate(a, grows ? found : bad, canonical(a, path.root));
         } else if (n->kind == ND_ASSIGN && variable(target)) {
             candidate(a, accumulates(a, n) ? found : bad, target);
         } else if (is_call(n) && inserts(operation(a, n))) {
@@ -4747,6 +4788,62 @@ static Size binary_size(Analysis* a, BinOp op, Size x, Size y) {
     return result;
 }
 
+/* 配列の `+=`。右辺の要素だけを末尾へ写す。容量は倍々に広げるので、再確保の
+ * 費用はループ全体で最終の長さに比例する。 */
+static Estimate estimate_extension(Analysis* a, const Node* n) {
+    const Node* left = n->left_child;
+    const Node* source = n->right_child->args;
+    Estimate target = estimate(a, left);
+    unsigned epoch = a->mutation_epoch;
+    Estimate rhs = estimate(a, source);
+    Path path = place_path(left);
+    bool wild = wild_root(a, path.root);
+    Size before = variable(left) ? lookup(a->state, left)
+        : a->mutation_epoch == epoch ? target.size : (Size){0};
+    bool growing = before.growing;
+    if (!variable(left) && !wild && path.depth == 1) {
+        Size root = lookup(a->state, path.root);
+        growing = root.element && root.element->growing;
+    }
+    const Type* elem = left->type->elem;
+    const Bound* size = before.bound;
+    const Bound* added = rhs.size.bound;
+    const Bound* work;
+    // 所有物を持つ要素は、右辺を複製してから移す
+    if (elem->kind == TY_ARRAY || type_is_owned_class((Type*)elem)
+            || (elem->kind == TY_TUPLE && !type_inline_eligible((Type*)elem))) {
+        work = copy_cost(a, n, left->type, rhs.size, "追記する要素の複製");
+    } else {
+        work = scale_numeric(a, require_size(a, n, added, "追記する配列の長さが不明"), COST_ARRAY_RW);
+    }
+    if (!growing && work) {
+        work = combine(a, SUM, work, require_size(a, n, size, "追記先の配列の長さが不明"));
+    }
+    conditional_cost(a, n, "配列の +=", "償却", added, "右辺の要素数分、空からの追加列");
+    Size appended = {.kind = ARRAY, .bound = combine(a, SUM, size, added),
+        .unit = variable(left) && before.unit && rhs.size.unit, .growing = growing};
+    if (appended.bound && str_type(elem)) {
+        appended = string_array(a, appended.bound,
+            combine(a, MAXIMUM, size == &zero ? &zero : element_bound(before), element_bound(rhs.size)),
+            combine(a, SUM, total_bytes(a, before), total_bytes(a, rhs.size)));
+        appended.growing = growing;
+    } else if (appended.bound && elem->kind == TY_ARRAY) {
+        Size row = argument_size(rhs.size.element, elem);
+        if (size != &zero) {
+            row = before.element ? join_size(a, *before.element, row) : (Size){.kind = ARRAY};
+        }
+        appended.element = save_size(a, row);
+        appended.total = combine(a, SUM, total_bytes(a, before), total_bytes(a, rhs.size));
+    }
+    if (wild) invalidate(a, 1u << ARRAY, false, false);
+    else mutate(a, path, true, NULL, added);
+    store(a, left, appended);
+    a->array_bytes.partial = true; // append capacity and reallocation
+    Estimate result = {combine(a, SUM, &one,
+        combine(a, SUM, work, combine(a, SUM, target.cost, rhs.cost))), appended};
+    return result;
+}
+
 static Estimate estimate_node(Analysis* a, const Node* n) {
     Estimate unit = {&one, {0}};
     if (!n) return (Estimate){&zero, {0}};
@@ -4938,6 +5035,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             return (Estimate){recv.cost, field};
         }
         case ND_ASSIGN: {
+            if (n->iadd_inplace) return estimate_extension(a, n);
             const Node* target = n->left_child;
             if (variable(target) && target->name && target->len > 0
                     && !(target->len >= 2 && target->name[0] == '_' && target->name[1] == '_')
@@ -4997,7 +5095,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                 }
             } else if (target && !variable(target) && !input_element(n)) {
                 if (target->kind == ND_INDEX && target->type && target->type->kind == TY_ARRAY) {
-                    mutate(a, place_path(target), true, &value.size);
+                    mutate(a, place_path(target), true, &value.size, &one);
                 } else forget_write(a, target);
             }
             return (Estimate){combine(a, SUM, &one, combine(a, SUM, addr.cost, value.cost)), value.size};
@@ -5094,7 +5192,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                 appended.total = combine(a, SUM, total_bytes(a, before), args.size.bound);
             }
             if (wild) invalidate(a, 1u << ARRAY, false, false);
-            else mutate(a, path, true, NULL);
+            else mutate(a, path, true, NULL, &one);
             store(a, left, appended);
             a->array_bytes.partial = true; // append capacity and reallocation
             return (Estimate){combine(a, SUM, work, combine(a, SUM, target.cost, args.cost)), {0}};

@@ -2248,3 +2248,125 @@ SP
 "$SPELL" --complexity dp.sp > actual
 grep -F '未推定: メモ化の状態空間またはキャッシュ費用の上界が不明' actual
 
+=== complexity-array-append-assign
+# 配列の += は右辺の長さだけを数える（倍々の再確保は最終の長さに含める）
+--- script
+check() {
+    cat > a.sp
+    "$SPELL" --complexity a.sp > actual
+    grep -Fx "O($1) プログラム全体の最悪時間計算量" actual || { cat actual; exit 1; }
+}
+check 'B(stdin) + n' <<'SP'
+n = in
+a: [int] = []
+for i in n:
+    a += [i]
+for x in a:
+    print(x)
+SP
+check 'B(stdin) + n * m' <<'SP'
+n, m = in
+b = in[m]
+a: [int] = []
+for i in n:
+    a += b
+print(a.sum)
+SP
+check 'B(stdin) + m + n' <<'SP'
+n, m = in
+a = [0] * m
+for i in n:
+    a += [i]
+print(a.sum)
+SP
+check 'B(stdin) + n' <<'SP'
+n = in
+a: [str] = []
+for i in n:
+    a += ["ab"]
+print("".join(a))
+SP
+check 'B(stdin) + n + q' <<'SP'
+n, q = in
+g: [[int]] = [[] * 1 for _ in n]
+for i in q:
+    g[i % n] += [i]
+for r in g:
+    for x in r:
+        print(x)
+SP
+
+=== complexity-array-append-assign-not-underestimated
+# 追記先の複製、右辺が伸びる形は、追記した分より大きい費用を落とさない
+--- script
+check() {
+    cat > a.sp
+    "$SPELL" --complexity a.sp > actual
+    grep -Fx "O($1) プログラム全体の最悪時間計算量" actual || { cat actual; exit 1; }
+}
+check 'B(stdin) + n * m' <<'SP'
+n, m = in
+a = [0] * m
+for i in n:
+    c = a
+    c += [i]
+    print(c.len)
+SP
+check 'B(stdin) + n^2' <<'SP'
+n = in
+a: [int] = []
+for i in n:
+    a += [0] * i
+for x in a:
+    print(x)
+SP
+check 'B(stdin) + n * m' <<'SP'
+n, m = in
+a = [0] * m
+g: [[int]] = [[] * 1 for _ in n]
+for i in n:
+    g[i] += a
+for r in g:
+    for x in r:
+        print(x)
+SP
+check 'B(stdin) + n + q^2' <<'SP'
+n, q = in
+g: [[int]] = [[] * 1 for _ in n]
+for i in q:
+    g[i % n] += [i]
+    for x in g[i % n]:
+        print(x)
+SP
+# 自分自身や相互に追記すると指数的に伸びうるので、推定しない
+unknown() {
+    cat > a.sp
+    "$SPELL" --complexity a.sp > actual
+    grep -F 'プログラム全体の時間計算量は未推定' actual || { cat actual; exit 1; }
+    grep -F '未推定: 追記する配列の長さが不明' actual || { cat actual; exit 1; }
+}
+unknown <<'SP'
+n = in
+a = [1]
+for i in n:
+    a += a
+print(a.sum)
+SP
+unknown <<'SP'
+n = in
+a = [1]
+b = [1]
+for i in n:
+    a += b
+    b += a
+print(a.sum, b.sum)
+SP
+unknown <<'SP'
+n, q = in
+g: [[int]] = [[1] * 1 for _ in n]
+for i in q:
+    g[0] += g[0]
+for x in g[0]:
+    print(x)
+SP
+
