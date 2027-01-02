@@ -3579,9 +3579,9 @@ def main() { a = [1, 2]; print(a.sum(x => print(x))); }
 
 === sum-fn-error-arity
 --- error noeol
-def main() { a = [1, 2]; print(a.sum((x, y) => x + y)); }
+def main() { a = [1, 2]; print(a.sum((x, y, z) => x + y + z)); }
 --- message
-ラムダの引数は2個ですが、1個が期待されています
+ラムダの引数は3個ですが、1個が期待されています
 
 === sum-fn-error-nested-placeholder
 --- error noeol
