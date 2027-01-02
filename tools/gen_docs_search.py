@@ -13,6 +13,8 @@ sys.dont_write_bytecode = True
 from lib_docs_data import PAGES
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
+# 全ページが読み込む共通スクリプト（この順で並ぶ）
+SCRIPTS = ("search.js", "site.js")
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 BLOCKS = HEADINGS | {
     "br", "dd", "details", "div", "dt", "figcaption", "figure", "li", "p", "pre",
@@ -133,11 +135,12 @@ class Page(HTMLParser):
 def read_page(path, source):
     relative_path = path.relative_to(DOCS).as_posix()
     prefix = "../" * relative_path.count("/")
-    script = f'<script defer src="{prefix}search.js"></script>'
-    if script not in source:
-        source, count = re.subn(r"</head>", script + "\n</head>", source, count=1, flags=re.I)
-        if not count:
-            raise ValueError(f"{path}: missing </head>")
+    for name in SCRIPTS:
+        script = f'<script defer src="{prefix}{name}"></script>'
+        if script not in source:
+            source, count = re.subn(r"</head>", script + "\n</head>", source, count=1, flags=re.I)
+            if not count:
+                raise ValueError(f"{path}: missing </head>")
     page = Page(source, relative_path)
     if not page.seen_main:
         # Standalone pages without the common layout can use their body.

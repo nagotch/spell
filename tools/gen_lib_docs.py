@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True  # tools/__pycache__ を作らない
 sys.path.insert(0, str(ROOT / "tools"))
 
+from docs_layout import NAV, header_links, side_links  # noqa: E402
 from gen_docs_search import build as build_search  # noqa: E402
 from gen_docs_search import read_page  # noqa: E402
 from lib_docs_data import GROUPS, PAGES  # noqa: E402
@@ -167,24 +168,8 @@ def verify_examples():
 
 # ---------------------------------------------------------------- HTML 部品
 
-def head(title, here_lib):
-    nav = [
-        ("../index.html", "概要", False),
-        ("../guide.html", "言語ツアー", False),
-        ("../reference.html", "リファレンス", False),
-        ("../grammar.html", "文法書", False),
-        ("index.html", "ライブラリ", here_lib),
-        ("../sugar.html", "糖衣集", False),
-        ("../method-chain.html", "チェーン集", False),
-        ("../editor.html", "エディタ連携", False),
-        ("https://github.com/nagotch/spell", "GitHub", False),
-    ]
-    def nav_item(item):
-        href, label, here = item
-        cls = ' class="here"' if here else ""
-        return f'    <a href="{href}"{cls}>{label}</a>'
-
-    items = "\n".join(nav_item(item) for item in nav)
+def head(title):
+    items = "\n".join(header_links("lib/index.html", "lib/"))
     return f"""<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -222,13 +207,8 @@ def sidebar(current_slug):
         parts.append('  </ul>')
     parts.append('  <p class="side-h">ドキュメント</p>')
     parts.append('  <ul class="side-list">')
-    for href, label in [("../index.html", "概要"), ("../guide.html", "言語ツアー"),
-                        ("../reference.html", "リファレンス"),
-                        ("../grammar.html", "文法書"),
-                        ("../sugar.html", "糖衣集"),
-                        ("../method-chain.html", "チェーン集"),
-                        ("../editor.html", "エディタ連携")]:
-        parts.append(f'    <li><a href="{href}">{label}</a></li>')
+    # ライブラリの中なので、ライブラリ目次への項目は並べない
+    parts += side_links([page for page in NAV if page[0] != "lib/index.html"], base="lib/")
     parts.append('  </ul>')
     parts.append('</aside>')
     return "\n".join(parts)
@@ -309,7 +289,7 @@ def render_block(block):
 
 
 def render_page(page):
-    parts = [head(f'{page["name"]} — spell ライブラリ', True)]
+    parts = [head(f'{page["name"]} — spell ライブラリ')]
     parts.append('<div class="layout">')
     parts.append(sidebar(page["slug"]))
     parts.append('<main class="main">')
@@ -349,7 +329,7 @@ def render_page(page):
 
 
 def render_index():
-    parts = [head('ライブラリ — spell', True)]
+    parts = [head('ライブラリ — spell')]
     parts.append('<div class="layout">')
     parts.append(sidebar(None))
     parts.append('<main class="main">')

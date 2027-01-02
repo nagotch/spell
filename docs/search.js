@@ -5,6 +5,8 @@
   button.className = "docs-search-button";
   button.textContent = "ドキュメント検索";
   button.setAttribute("aria-haspopup", "dialog");
+  button.setAttribute("aria-keyshortcuts", "/ Control+K");
+  button.title = "/ または Ctrl+K";
   const nav = document.querySelector(".mast nav");
   if (nav) nav.append(button);
   else document.body.prepend(button);
@@ -17,9 +19,11 @@
       <h2 id="docs-search-title"><label for="docs-search-input">ドキュメント検索</label></h2>
       <form method="dialog"><button type="submit">閉じる</button></form>
     </div>
-    <input id="docs-search-input" type="search" placeholder="キーワードを入力" autofocus>
+    <input id="docs-search-input" type="search" placeholder="キーワードを入力" autofocus
+      role="combobox" aria-controls="docs-search-results" aria-expanded="true" aria-autocomplete="list">
+    <p class="docs-search-keys">↑↓ で選択、Enter で移動、Esc で閉じる</p>
     <p class="docs-search-status" role="status"></p>
-    <ul class="docs-search-results"></ul>
+    <ul class="docs-search-results" id="docs-search-results" role="listbox" aria-label="検索結果"></ul>
   `;
   document.body.append(dialog);
 
@@ -30,6 +34,7 @@
   const limit = 30;
   let index;
   let pending;
+  let active = -1;
 
   function loadIndex() {
     if (pending || index) return;
@@ -78,8 +83,33 @@
     return (start ? "…" : "") + body.slice(start, end).trim() + (end < body.length ? "…" : "");
   }
 
+  // ページの種類。ライブラリと Markdown は URL で、ほかは title の「 — 」より前で決める
+  function kindOf(entry) {
+    if (entry.url.startsWith("lib/")) return "ライブラリ";
+    if (entry.url.includes("://")) return "設計メモ";
+    if (/^index\.html(#|$)/.test(entry.url)) return "概要";
+    return entry.title.split(" — ")[0];
+  }
+
+  function select(next) {
+    const items = results.children;
+    items[active]?.classList.remove("active");
+    items[active]?.setAttribute("aria-selected", "false");
+    active = items.length ? (next + items.length) % items.length : -1;
+    if (active < 0) {
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    items[active].classList.add("active");
+    items[active].setAttribute("aria-selected", "true");
+    input.setAttribute("aria-activedescendant", items[active].id);
+    items[active].scrollIntoView({ block: "nearest" });
+  }
+
   function render() {
     if (!index) return;
+    active = -1;
+    input.removeAttribute("aria-activedescendant");
     results.replaceChildren();
     const query = normalize(input.value).trim();
     if (!query) {
@@ -95,35 +125,73 @@
     status.textContent = matches.length
       ? `${matches.length} 件${matches.length > limit ? `（上位 ${limit} 件を表示）` : ""}`
       : "見つかりませんでした";
-    for (const { entry } of matches.slice(0, limit)) {
+    for (const [number, { entry }] of matches.slice(0, limit).entries()) {
       const item = document.createElement("li");
       const link = document.createElement("a");
+      const badge = document.createElement("em");
       const title = document.createElement("strong");
       const detail = document.createElement("span");
       const excerpt = document.createElement("span");
+      item.id = `docs-search-option-${number}`;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", "false");
       link.href = new URL(entry.url, root);
+      badge.className = "docs-search-kind";
+      badge.textContent = kindOf(entry);
       title.textContent = entry.heading || entry.title;
-      if (entry.heading) detail.textContent = entry.title;
+      const page = entry.title.split(" — ")[0];
+      if (page !== badge.textContent && page !== title.textContent) detail.textContent = page;
       excerpt.textContent = snippet(entry.body, tokens);
-      link.append(title, detail, excerpt);
+      link.append(badge, title, detail, excerpt);
       item.append(link);
       results.append(item);
     }
+    select(0);
   }
 
-  button.addEventListener("click", () => {
+  function open() {
+    if (dialog.open) return;
     dialog.showModal();
+    input.select();
     loadIndex();
+  }
+
+  button.addEventListener("click", open);
+  document.addEventListener("keydown", (event) => {
+    if (dialog.open || event.isComposing || event.defaultPrevented || event.altKey) return;
+    const command = event.ctrlKey || event.metaKey;
+    const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
+    if ((command && !event.shiftKey && event.key.toLowerCase() === "k") ||
+        (!command && !typing && event.key === "/")) {
+      event.preventDefault();
+      open();
+    }
   });
   input.addEventListener("input", (event) => {
     if (!event.isComposing) render();
   });
   input.addEventListener("compositionend", render);
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.isComposing) {
+    // 変換中のキーは IME のもの
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
       event.preventDefault();
       dialog.close();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      select(active + (event.key === "ArrowDown" ? 1 : -1));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const link = results.children[active]?.querySelector("a");
+      if (!link) return;
+      if (event.ctrlKey || event.metaKey) window.open(link.href, "_blank", "noopener");
+      else link.click();
     }
+  });
+  // Tab で結果に移ったときは、選択も合わせる
+  results.addEventListener("focusin", (event) => {
+    const item = event.target.closest("li");
+    if (item) select([...results.children].indexOf(item));
   });
   results.addEventListener("click", (event) => {
     if (event.target.closest("a") && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
