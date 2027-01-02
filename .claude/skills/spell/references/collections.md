@@ -173,7 +173,7 @@ print(big.pop())
 - `Heap<T>()` は最小ヒープ。順序を変えるときは `Heap<T>(key)`（key が小さい順）
 - 空の `pop` / `front` / `peek` は契約違反。`while q:` で回す
 
-## SegTree・LazySegTree・DSU
+## SegTree・LazySegTree・SegTreeBeats・DSU
 
 ```spell
 def imax(a: int, b: int) -> int:
@@ -193,6 +193,13 @@ lz = LazySegTree([3, 1, 4, 1, 5], -1000000000, imax, 0, add_map, add)
 lz.apply(0, 2, 10)
 print(lz.prod(0, 5), lz.prod(2, 4))
 
+sb = SegTreeBeats([3, 1, 4, 1, 5])
+sb.chmin(0..4, 2)
+sb.chmax(0, 5, 2)
+sb.add(1..=3, 10)
+sb.assign(4, 5, 0)
+print(sb.sum(0, 5), sb.min(0..5), sb.max(0, 5), sb.all_sum, sb[1])
+
 uf = DSU(4)
 print(uf.merge(0, 1), uf.merge(1, 0))
 print(uf.same(0, 1), uf.size(0), uf.groups().len)
@@ -201,6 +208,7 @@ print(uf.same(0, 1), uf.size(0), uf.groups().len)
 ```text
 15 21 5 3 3
 13 4
+38 0 12 38 12
 true false
 true 2 3
 ```
@@ -209,6 +217,9 @@ true 2 3
   `st[i] += x` や `chmin(st[i], x)` も書ける。**`st[-1]` は末尾ではない**（負の添字は使えない）
 - `LazySegTree(n または配列, 単位元, 演算, 作用の単位元, mapping(f, x), composition(f, g))`。
   `composition` は g の後に f。区間和を取る区間加算は、要素を `Pos2(和, 長さ)` にする
+- `SegTreeBeats(n または配列)` は `int` 専用。区間 `chmin` / `chmax` / `add` / `assign` と区間の `sum` / `min` / `max`。
+  区間は `(l, r)` でも `l..r` でも渡せる。空区間の `min` は `INT_MAX`、`max` は `INT_MIN`。`chmin` / `chmax` が要らなければ
+  `LazySegTree` や累積和でよい。引数経由の `sum` / `min` / `max` と更新には `rw` が要る
 - `DSU.merge` は併合して変化があれば true
 - これらは `class`（参照）
 

@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../search.js"></script>
+<script defer src="../site.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -50,6 +51,7 @@
     <li><a href="deque.html" class="here">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="segtreebeats.html">SegTreeBeats</a></li>
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
@@ -142,7 +144,7 @@
 <p>円環バッファで実装された両端キューです。両端の出し入れは、容量の倍増を除いて定数時間です。構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code>、型を引数として渡す <code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の各形で書けます。</p>
 <p>出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、公開メソッドはその薄いラッパーです。矢印演算子でも出し入れできます。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-push_back"><td><code>push_back(v: T)</code></td><td>末尾へ追加する（戻り値なし）</td></tr>
   <tr id="m-push_front"><td><code>push_front(v: T)</code></td><td>先頭へ追加する（戻り値なし）</td></tr>

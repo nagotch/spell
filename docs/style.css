@@ -11,6 +11,16 @@
   --accent: #b03a1e;
   --rule: #e4e4e1;
   --rule-dark: #1a1a1a;
+  --inline-code-bg: #f0f0ee;
+  --string: #2f6b3a;
+  --backdrop: rgb(0 0 0 / 40%);
+  --warn-bg: #fdfaf7;
+  --danger-bg: #f9ece8;
+  --hl-comment: #6b6b66;
+  --hl-attribute: #6b4a8c;
+  --hl-number: #855100;
+  --hl-keyword: var(--accent);
+  --hl-type: #1d5c86;
 }
 
 * { box-sizing: border-box; }
@@ -85,6 +95,17 @@ body {
 .layout { display: block; }
 
 .side { margin-top: 40px; }
+
+/* 狭い画面では目次が本文の前に並ぶので、低い枠に収めて中で送る */
+@media (max-width: 1023px) {
+  .side {
+    margin-top: 20px;
+    max-height: 12em;
+    overflow-y: auto;
+    padding: 12px 14px;
+    border: 1px solid var(--rule);
+  }
+}
 
 .side-h {
   margin: 0 0 10px;
@@ -198,6 +219,8 @@ h2 .no {
   vertical-align: 3px;
 }
 
+h3, h4 { scroll-margin-top: 28px; }
+
 h3 {
   margin: 40px 0 10px;
   font-size: 18.5px;
@@ -212,6 +235,9 @@ a:hover { color: var(--accent); }
 
 strong { font-weight: 700; }
 
+/* 長い識別子や数値が狭い欄を押し広げないように、語の途中でも折る */
+main { overflow-wrap: break-word; }
+
 ul, ol { margin: 0 0 18px; padding-left: 1.4em; }
 li { margin-bottom: 7px; }
 li::marker { color: var(--accent); }
@@ -219,7 +245,7 @@ li::marker { color: var(--accent); }
 code {
   font-family: "IBM Plex Mono", "Menlo", monospace;
   font-size: 0.88em;
-  background: #f0f0ee;
+  background: var(--inline-code-bg);
   padding: 1px 5px;
 }
 
@@ -309,6 +335,10 @@ table {
 }
 
 th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  box-shadow: inset 0 -2px 0 var(--rule-dark);
   text-align: left;
   font-size: 12.5px;
   letter-spacing: 0.18em;
@@ -324,7 +354,75 @@ td {
   vertical-align: top;
 }
 
-td code { white-space: nowrap; }
+tr:hover td { background: var(--code-bg); }
+
+/* ライブラリのメソッド表は、ページによらずシグネチャの欄の幅をそろえる */
+table.methods td:first-child { width: 42%; }
+
+/* 1列目の短い書き方は途中で折らない。長いシグネチャの並ぶメソッド表は折る */
+@media (min-width: 1024px) {
+  table:not(.methods) td:first-child code { white-space: nowrap; }
+}
+
+/* 狭い画面では1行を縦に積む。見出しの行は、欄の並びを示す1行として残す */
+@media (max-width: 640px) {
+  table, tbody, tr, td { display: block; width: 100%; }
+  tr { padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  tr:first-child { display: flex; flex-wrap: wrap; gap: 0 1.5em; }
+  th { position: static; padding: 0; border: 0; box-shadow: none; }
+  td { padding: 0; border: 0; }
+  table.methods td:first-child { width: 100%; }
+  td:empty { display: none; }
+}
+
+/* ---------- コールアウトと細則 ---------- */
+
+.tip, .warn, .danger {
+  margin: 0 0 18px;
+  padding: 10px 16px;
+  border-left: 3px solid var(--ink-2);
+  background: var(--code-bg);
+  font-size: 15.5px;
+}
+
+.warn { border-left-color: var(--accent); background: var(--warn-bg); }
+
+.danger { border-left: 6px solid var(--accent); background: var(--danger-bg); }
+
+/* 色だけに頼らないように、種類を見出し語でも示す */
+.tip::before, .warn::before, .danger::before {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--ink-2);
+}
+
+.tip::before { content: "こう書く"; }
+.warn::before { content: "間違えやすい"; color: var(--accent); }
+.danger::before { content: "提出モードで未定義"; color: var(--accent); }
+
+.tip > :last-child, .warn > :last-child, .danger > :last-child { margin-bottom: 0; }
+
+details.fine {
+  margin: 0 0 18px;
+  padding: 0 14px;
+  border: 1px solid var(--rule);
+  font-size: 15.5px;
+}
+
+details.fine > summary {
+  padding: 7px 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+details.fine[open] > summary {
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--rule);
+}
 
 /* ---------- 目次（表紙） ---------- */
 
@@ -426,7 +524,7 @@ footer .fname {
   color: var(--ink);
 }
 
-.docs-search::backdrop { background: rgb(0 0 0 / 40%); }
+.docs-search::backdrop { background: var(--backdrop); }
 
 .docs-search-header {
   display: flex;
@@ -483,6 +581,21 @@ footer .fname {
 
 .docs-search-results a:hover strong { color: var(--accent); }
 
+.docs-search-results li.active { background: var(--code-bg); box-shadow: inset 3px 0 0 var(--accent); }
+.docs-search-results li.active a { padding-left: 10px; }
+
+.docs-search-kind {
+  margin-right: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--rule-dark);
+  border-radius: 3px;
+  font-size: 11.5px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.docs-search-keys { margin: 6px 0 0; color: var(--ink-2); font-size: 12px; }
+
 .docs-search-results span {
   display: block;
   color: var(--ink-2);
@@ -519,7 +632,7 @@ pre.plain.gr {
 
 a.gr-ref { text-decoration-line: underline; }
 
-.gr-str { color: #2f6b3a; }
+.gr-str { color: var(--string); }
 .gr-special { font-style: italic; }
 .gr-comment { color: var(--ink-2); }
 .gr-comment a.gr-ref { color: var(--ink-2); }
@@ -536,7 +649,118 @@ a.gr-ref { text-decoration-line: underline; }
 
 .gr-index li { margin: 0; overflow-wrap: anywhere; }
 
-/* 狭い画面では目次が本文の前に並ぶので、節の項目は省く */
+/* スクリプトが無いと目次が本文の前に全部並ぶので、狭い画面では節の項目を省く */
 @media (max-width: 1023px) {
-  .side-list a.gr-sub { display: none; }
+  .side:not(.js) .side-list a.gr-sub { display: none; }
+}
+
+/* ---------- site.js が足す部品 ---------- */
+
+/* 色分け */
+.hl-comment { color: var(--hl-comment); }
+.hl-attribute { color: var(--hl-attribute); }
+.hl-string { color: var(--string); }
+.hl-number { color: var(--hl-number); }
+.hl-keyword { color: var(--hl-keyword); font-weight: 600; }
+.hl-type { color: var(--hl-type); }
+
+/* コピー */
+.copy-button {
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font: 11.5px/1.8 "Zen Kaku Gothic New", sans-serif;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.copy-button:hover { color: var(--accent); }
+
+figcaption .copy-button { float: right; margin: 0 -8px 0 8px; }
+
+.copy-box { position: relative; margin: 28px 0; }
+.copy-box > pre.plain { margin: 0; padding-right: 110px; }
+.copy-box > .copy-button { position: absolute; top: 6px; right: 6px; }
+
+.fine-toggle {
+  display: block;
+  margin: 12px 0;
+  padding: 2px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* 見出しのリンク。記号は CSS で出し、見出しの文字列は変えない */
+a.anchor { margin-left: 0.4em; text-decoration: none; color: var(--ink-2); opacity: 0; }
+a.anchor::after { content: "#"; font-family: "IBM Plex Mono", monospace; font-weight: 400; }
+:hover > a.anchor, a.anchor:focus-visible { opacity: 1; }
+
+@media (hover: none) {
+  a.anchor { opacity: 0.45; }
+}
+
+/* 目次 */
+.side-sub { display: none; list-style: none; margin: 0; padding: 0; }
+.side-list li.open > .side-sub, .side.filtering .side-sub { display: block; }
+.side-list .side-sub a { padding-left: 28px; font-size: 13px; }
+.side-list .side-sub li.deep a { padding-left: 42px; }
+.side-list li.open > a { color: var(--ink); font-weight: 700; }
+.side-list a.now { color: var(--accent); font-weight: 700; border-left-color: var(--accent); }
+
+.side-filter {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 5px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.side-empty { font-size: 13.5px; color: var(--ink-2); }
+
+.side-toggle { display: none; }
+
+/* 先頭の見出しは、前に足した部品との間を空けない */
+.side-toggle + .side-h, .side-empty + .side-h { margin-top: 0; }
+
+@media (max-width: 1023px) {
+  .side.js { max-height: none; overflow: visible; padding: 0; border: 0; }
+  .side.js.open {
+    max-height: 70vh;
+    overflow-y: auto;
+    padding: 0 14px 12px;
+    border: 1px solid var(--rule);
+  }
+  .side.js:not(.open) > :not(.side-toggle) { display: none; }
+  .side.js .side-toggle {
+    display: block;
+    width: 100%;
+    padding: 6px 14px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    background: var(--code-bg);
+    color: var(--ink);
+    font: inherit;
+    font-size: 14.5px;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+  }
+  .side.js.open .side-toggle { position: sticky; top: 0; z-index: 2; margin: 0 -14px 10px; width: calc(100% + 28px); border-width: 0 0 1px; }
+  .side.js.open .side-filter { position: static; }
+  .side-toggle::after { content: " ▾"; color: var(--ink-2); }
+  .side.open .side-toggle::after { content: " ▴"; }
 }

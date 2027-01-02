@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../search.js"></script>
+<script defer src="../site.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -50,6 +51,7 @@
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="segtreebeats.html">SegTreeBeats</a></li>
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
@@ -143,7 +145,7 @@
 <p>構築は <code>OrderedSet&lt;int&gt;()</code>（空）と <code>OrderedSet(a)</code>（配列 <code>a</code> の要素を追加して作る）の2通りです。</p>
 <p><code>OrderedSet</code> は <code>value class</code>（値セマンティクス）です。代入（<code>t = s</code>）ではディープコピーされて独立になり、一方への変更は他方へ伝わりません。無印の関数引数は読み取り専用で、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。等価比較（<code>==</code> / <code>!=</code>）・<code>__hash__</code>・<code>__str__</code> は内容（昇順の要素列）に基づき、内部のブロック分割には依存しません。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>OrderedSet&lt;T&gt;() / OrderedSet(a: [T])</code></td><td>空の集合を作る / 配列の要素を追加して作る</td></tr>
   <tr id="m-add"><td><code>add(x: T) -&gt; bool</code></td><td>要素を追加する。新規追加なら <code>true</code>、既にあれば <code>false</code></td></tr>

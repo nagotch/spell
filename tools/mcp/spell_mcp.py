@@ -82,8 +82,8 @@ def spell_lsp_bin() -> str:
 
 HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 BLOCK_TAGS = HEADING_TAGS | {
-    "br", "dd", "div", "dt", "figcaption", "figure", "li", "p", "pre",
-    "section", "table", "td", "th", "tr",
+    "br", "dd", "details", "div", "dt", "figcaption", "figure", "li", "p", "pre",
+    "section", "summary", "table", "td", "th", "tr",
 }
 
 
@@ -163,7 +163,8 @@ class DocPageParser(HTMLParser):
             self.text_parts.append("\n- ")
         elif tag in {"td", "th"}:
             self.text_parts.append(" | ")
-        elif tag in {"p", "br", "div", "section", "figcaption", "figure", "dt", "dd"}:
+        elif tag in {"p", "br", "div", "section", "figcaption", "figure", "dt", "dd",
+                     "details", "summary"}:
             self.text_parts.append("\n")
         if tag in BLOCK_TAGS:
             self.section_parts.append(" ")

@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../search.js"></script>
+<script defer src="../site.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -50,6 +51,7 @@
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="segtreebeats.html">SegTreeBeats</a></li>
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
@@ -142,7 +144,7 @@
 <p><code>Set&lt;int&gt;()</code> は空集合を作り、<code>Set([1, 2, 1])</code> は配列から要素型を推論します。<code>Set()</code> は期待型があればそれを使い、型が決まらなければ <code>int</code> になります。型注釈の <code>Set</code> は <code>Set&lt;int&gt;</code> の省略形です。波括弧は <code>Pos2</code> / <code>Pos3</code> のリテラルで、集合リテラルはありません。</p>
 <p><code>Set</code> は <code>value class</code>（値セマンティクス）です。代入や配列要素への格納・繰り返し（<code>[Set&lt;int&gt;()] * n</code>）ではディープコピーされ、一方への変更は他方へ伝わりません。無印の関数引数は読み取り専用です。書き換えるには、引数を <code>rw</code> にするか手元にコピーします。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-add"><td><code>add(x: T)</code></td><td>要素を追加する。既存の要素なら変化しない</td></tr>
   <tr id="m-remove"><td><code>remove(x: T) -&gt; bool</code></td><td>要素を削除する。要素があったときに真を返す</td></tr>

@@ -15,3 +15,4 @@ jobs:
       - run: python3 tools/gen_lib_docs.py --check
       - run: python3 tools/gen_grammar_doc.py --check
       - run: python3 tools/check_docs_sync.py
+      - run: python3 tools/docs_layout.py --check

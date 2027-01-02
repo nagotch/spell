@@ -374,6 +374,454 @@ class LazySegTree<T, F> {
     }
 }
 
+# Segment Tree Beats（Ji Driver）。int の区間 chmin / chmax / add / assign と
+# 区間の sum / min / max を 1 つの型で扱う。chmin / chmax は区間和の変化が
+# ノードの要約から決まらず LazySegTree の作用にできないので、専用の型にする。
+# 区間は半開区間 [l, r) で、添え字の範囲からはみ出した部分は無視する。
+#
+# ノードは d の 8 語で、先頭の添え字 p から順に
+#   p+0 max1  最大値          p+3 min1  最小値
+#   p+1 max2  2 番目の最大値  p+4 min2  2 番目の最小値
+#   p+2 maxc  最大値の個数    p+5 minc  最小値の個数
+#   p+6 sum   区間和（2^64 を法とする。和が int に収まれば正しい値になる）
+#   p+7 lazy  子へ未適用の加算
+# 並びは行きがけ順で、区間 [l, r) のノード p の左の子は p + 8、右の子は
+# p + 16 * (m - l)（m は中点）。ノードは 2n - 1 個で済む。
+#
+# max1 == min1（全要素が同じ値）のノードは、子の内容を古いままにして、押し下げで
+# 上書きする。区間代入はこの状態を作るだけなので、代入用の遅延は持たない。
+# このノードの max2 は INT_MIN、min2 は INT_MAX の番兵で、加算してはならない。
+# 2 番目の値があるかは番兵との比較ではなく max1 != min1 で判定するので、
+# 要素には int の全範囲を使える。
+#
+# 全要素が同じでないノードの遅延は「lazy を加算し、max1 で chmin、min1 で
+# chmax」の順に子へ適用する
+#[lang("segtree_beats")]
+class SegTreeBeats {
+    private n: int;
+    private d: [int];
+
+    def __init__(self, n: int) {
+        self.n = max(n, 0);
+        if n > 0 {
+            # 全要素 0 は、全要素が同じ根を作れば足りる
+            self.d = [0; 16 * n - 8];
+            self.__fill(0, n, 0);
+        } else {
+            self.d = [INT_MIN, INT_MIN, 0, INT_MAX, INT_MAX, 0, 0, 0];
+        }
+    }
+
+    def __init__(self, ro a: [int]) {
+        n = a.len;
+        self.n = n;
+        if n > 0 {
+            self.d = [0; 16 * n - 8];
+            self.__build(a, 0, 0, n);
+        } else {
+            self.d = [INT_MIN, INT_MIN, 0, INT_MAX, INT_MAX, 0, 0, 0];
+        }
+    }
+
+    #[unchecked]
+    def __build(self, ro a: [int], p: int, l: int, r: int) {
+        if r - l == 1 {
+            self.__fill(p, 1, a[l]);
+            return;
+        }
+        m = (l + r) >> 1;
+        lc = p + 8;
+        rc = p + ((m - l) << 4);
+        self.__build(a, lc, l, m);
+        self.__build(a, rc, m, r);
+        self.__pull(p, lc, rc);
+    }
+
+    # 長さ len のノード p の全要素を x にする
+    #[unchecked]
+    def __fill(self, p: int, len: int, x: int) {
+        self.d[p] = x;
+        self.d[p + 1] = INT_MIN;
+        self.d[p + 2] = len;
+        self.d[p + 3] = x;
+        self.d[p + 4] = INT_MAX;
+        self.d[p + 5] = len;
+        self.d[p + 6] = x *% len;
+        self.d[p + 7] = 0;
+    }
+
+    # 長さ len のノード p の全要素に x を足す
+    #[unchecked]
+    def __add_node(self, p: int, len: int, x: int) {
+        top = self.d[p];
+        bottom = self.d[p + 3];
+        self.d[p] = top + x;
+        self.d[p + 3] = bottom + x;
+        self.d[p + 6] = self.d[p + 6] +% x *% len;
+        if top != bottom {
+            self.d[p + 1] = self.d[p + 1] + x;
+            self.d[p + 4] = self.d[p + 4] + x;
+            self.d[p + 7] = self.d[p + 7] + x;
+        }
+    }
+
+    # ノード p の最大値を x に下げる。x < max1 で、x が 2 番目の最大値より
+    # 大きいか、全要素が同じであること
+    #[unchecked]
+    def __lower_max(self, p: int, x: int) {
+        top = self.d[p];
+        self.d[p + 6] = self.d[p + 6] -% (top -% x) *% self.d[p + 2];
+        # 値が 1 種類か 2 種類なら、最大値は最小値の側にも現れる
+        if self.d[p + 3] == top {
+            self.d[p + 3] = x;
+        } elif self.d[p + 4] == top {
+            self.d[p + 4] = x;
+        }
+        self.d[p] = x;
+    }
+
+    # ノード p の最小値を x に上げる。__lower_max の逆向き
+    #[unchecked]
+    def __raise_min(self, p: int, x: int) {
+        bottom = self.d[p + 3];
+        self.d[p + 6] = self.d[p + 6] +% (x -% bottom) *% self.d[p + 5];
+        if self.d[p] == bottom {
+            self.d[p] = x;
+        } elif self.d[p + 1] == bottom {
+            self.d[p + 1] = x;
+        }
+        self.d[p + 3] = x;
+    }
+
+    # ノード p の遅延を子 lc（長さ llen）と rc（長さ rlen）へ押し下げる
+    #[unchecked]
+    def __push(self, p: int, lc: int, rc: int, llen: int, rlen: int) {
+        top = self.d[p];
+        bottom = self.d[p + 3];
+        if top == bottom {
+            self.__fill(lc, llen, top);
+            self.__fill(rc, rlen, top);
+            return;
+        }
+        lazy = self.d[p + 7];
+        if lazy != 0 {
+            self.__add_node(lc, llen, lazy);
+            self.__add_node(rc, rlen, lazy);
+            self.d[p + 7] = 0;
+        }
+        if self.d[lc] > top { self.__lower_max(lc, top); }
+        if self.d[lc + 3] < bottom { self.__raise_min(lc, bottom); }
+        if self.d[rc] > top { self.__lower_max(rc, top); }
+        if self.d[rc + 3] < bottom { self.__raise_min(rc, bottom); }
+    }
+
+    # 子 lc / rc の内容からノード p を作り直す
+    #[unchecked]
+    def __pull(self, p: int, lc: int, rc: int) {
+        a = self.d[lc];
+        b = self.d[rc];
+        if a == b {
+            self.d[p] = a;
+            self.d[p + 1] = max(self.d[lc + 1], self.d[rc + 1]);
+            self.d[p + 2] = self.d[lc + 2] + self.d[rc + 2];
+        } elif a > b {
+            self.d[p] = a;
+            self.d[p + 1] = max(self.d[lc + 1], b);
+            self.d[p + 2] = self.d[lc + 2];
+        } else {
+            self.d[p] = b;
+            self.d[p + 1] = max(a, self.d[rc + 1]);
+            self.d[p + 2] = self.d[rc + 2];
+        }
+        a = self.d[lc + 3];
+        b = self.d[rc + 3];
+        if a == b {
+            self.d[p + 3] = a;
+            self.d[p + 4] = min(self.d[lc + 4], self.d[rc + 4]);
+            self.d[p + 5] = self.d[lc + 5] + self.d[rc + 5];
+        } elif a < b {
+            self.d[p + 3] = a;
+            self.d[p + 4] = min(self.d[lc + 4], b);
+            self.d[p + 5] = self.d[lc + 5];
+        } else {
+            self.d[p + 3] = b;
+            self.d[p + 4] = min(a, self.d[rc + 4]);
+            self.d[p + 5] = self.d[rc + 5];
+        }
+        self.d[p + 6] = self.d[lc + 6] +% self.d[rc + 6];
+    }
+
+    # 以下の __*_rec は、[ql, qr) がノードの区間 [l, r) と交わるときだけ呼ぶ
+
+    #[unchecked]
+    def __chmin_rec(self, p: int, l: int, r: int, ql: int, qr: int, x: int) {
+        top = self.d[p];
+        if top <= x { return; }
+        if ql <= l && r <= qr && (top == self.d[p + 3] || self.d[p + 1] < x) {
+            self.__lower_max(p, x);
+            return;
+        }
+        m = (l + r) >> 1;
+        lc = p + 8;
+        rc = p + ((m - l) << 4);
+        self.__push(p, lc, rc, m - l, r - m);
+        if ql < m { self.__chmin_rec(lc, l, m, ql, qr, x); }
+        if m < qr { self.__chmin_rec(rc, m, r, ql, qr, x); }
+        self.__pull(p, lc, rc);
+    }
+
+    #[unchecked]
+    def __chmax_rec(self, p: int, l: int, r: int, ql: int, qr: int, x: int) {
+        bottom = self.d[p + 3];
+        if bottom >= x { return; }
+        if ql <= l && r <= qr && (bottom == self.d[p] || self.d[p + 4] > x) {
+            self.__raise_min(p, x);
+            return;
+        }
+        m = (l + r) >> 1;
+        lc = p + 8;
+        rc = p + ((m - l) << 4);
+        self.__push(p, lc, rc, m - l, r - m);
+        if ql < m { self.__chmax_rec(lc, l, m, ql, qr, x); }
+        if m < qr { self.__chmax_rec(rc, m, r, ql, qr, x); }
+        self.__pull(p, lc, rc);
+    }
+
+    #[unchecked]
+    def __add_rec(self, p: int, l: int, r: int, ql: int, qr: int, x: int) {
+        if ql <= l && r <= qr {
+            self.__add_node(p, r - l, x);
+            return;
+        }
+        m = (l + r) >> 1;
+        lc = p + 8;
+        rc = p + ((m - l) << 4);
+        self.__push(p, lc, rc, m - l, r - m);
+        if ql < m { self.__add_rec(lc, l, m, ql, qr, x); }
+        if m < qr { self.__add_rec(rc, m, r, ql, qr, x); }
+        self.__pull(p, lc, rc);
+    }
+
+    #[unchecked]
+    def __assign_rec(self, p: int, l: int, r: int, ql: int, qr: int, x: int) {
+        if ql <= l && r <= qr {
+            self.__fill(p, r - l, x);
+            return;
+        }
+        m = (l + r) >> 1;
+        lc = p + 8;
+        rc = p + ((m - l) << 4);
+        self.__push(p, lc, rc, m - l, r - m);
+        if ql < m { self.__assign_rec(lc, l, m, ql, qr, x); }
+        if m < qr { self.__assign_rec(rc, m, r, ql, qr, x); }
+        self.__pull(p, lc, rc);
+    }
+
+    # sum / min / max は、全要素が同じノードでは子へ降りずに答える
+
+    #[unchecked]
+    def __sum_rec(self, p: int, l: int, r: int, ql: int, qr: int) -> int {
+        if ql <= l && r <= qr { return self.d[p + 6]; }
+        top = self.d[p];
+        if top == self.d[p + 3] { return top *% (min(r, qr) - max(l, ql)); }
+        m = (l + r) >> 1;
+        lc = p + 8;
+        rc = p + ((m - l) << 4);
+        self.__push(p, lc, rc, m - l, r - m);
+        res = 0;
+        if ql < m { res = self.__sum_rec(lc, l, m, ql, qr); }
+        if m < qr { res = res +% self.__sum_rec(rc, m, r, ql, qr); }
+        return res;
+    }
+
+    #[unchecked]
+    def __min_rec(self, p: int, l: int, r: int, ql: int, qr: int) -> int {
+        bottom = self.d[p + 3];
+        if (ql <= l && r <= qr) || bottom == self.d[p] { return bottom; }
+        m = (l + r) >> 1;
+        lc = p + 8;
+        rc = p + ((m - l) << 4);
+        self.__push(p, lc, rc, m - l, r - m);
+        res = INT_MAX;
+        if ql < m { res = self.__min_rec(lc, l, m, ql, qr); }
+        if m < qr { res = min(res, self.__min_rec(rc, m, r, ql, qr)); }
+        return res;
+    }
+
+    #[unchecked]
+    def __max_rec(self, p: int, l: int, r: int, ql: int, qr: int) -> int {
+        top = self.d[p];
+        if (ql <= l && r <= qr) || top == self.d[p + 3] { return top; }
+        m = (l + r) >> 1;
+        lc = p + 8;
+        rc = p + ((m - l) << 4);
+        self.__push(p, lc, rc, m - l, r - m);
+        res = INT_MIN;
+        if ql < m { res = self.__max_rec(lc, l, m, ql, qr); }
+        if m < qr { res = max(res, self.__max_rec(rc, m, r, ql, qr)); }
+        return res;
+    }
+
+    # 遅延を押し下げず、葉から根へ戻りながら適用する。書き換えないので ro で読める
+    #[unchecked]
+    def __get_rec(ro self, p: int, l: int, r: int, i: int) -> int {
+        top = self.d[p];
+        bottom = self.d[p + 3];
+        if top == bottom { return top; }
+        m = (l + r) >> 1;
+        v = 0;
+        if i < m {
+            v = self.__get_rec(p + 8, l, m, i);
+        } else {
+            v = self.__get_rec(p + ((m - l) << 4), m, r, i);
+        }
+        return max(min(v + self.d[p + 7], top), bottom);
+    }
+
+    def __check_index(ro self, i: int) {
+        if i < 0 || i >= self.n { __beats_index_error(); }
+    }
+
+    #[property]
+    #[doc("要素数を返す。")]
+    def len(ro self) -> int {
+        return self.n;
+    }
+
+    #[doc("半開区間 [l, r) の各要素を min(要素, x) にする。")]
+    def chmin(self, l: int, r: int, x: int) {
+        lo = max(l, 0);
+        hi = min(r, self.n);
+        if lo < hi { self.__chmin_rec(0, 0, self.n, lo, hi, x); }
+    }
+
+    #[doc("範囲 r（l..r または l..=r）の各要素を min(要素, x) にする。")]
+    def chmin(self, r: Range, x: int) {
+        self.chmin(r.lo, r.hi + r.incl, x);
+    }
+
+    #[doc("半開区間 [l, r) の各要素を max(要素, x) にする。")]
+    def chmax(self, l: int, r: int, x: int) {
+        lo = max(l, 0);
+        hi = min(r, self.n);
+        if lo < hi { self.__chmax_rec(0, 0, self.n, lo, hi, x); }
+    }
+
+    #[doc("範囲 r（l..r または l..=r）の各要素を max(要素, x) にする。")]
+    def chmax(self, r: Range, x: int) {
+        self.chmax(r.lo, r.hi + r.incl, x);
+    }
+
+    #[doc("半開区間 [l, r) の各要素に x を足す。")]
+    def add(self, l: int, r: int, x: int) {
+        lo = max(l, 0);
+        hi = min(r, self.n);
+        if lo < hi { self.__add_rec(0, 0, self.n, lo, hi, x); }
+    }
+
+    #[doc("範囲 r（l..r または l..=r）の各要素に x を足す。")]
+    def add(self, r: Range, x: int) {
+        self.add(r.lo, r.hi + r.incl, x);
+    }
+
+    #[doc("半開区間 [l, r) の各要素を x にする。")]
+    def assign(self, l: int, r: int, x: int) {
+        lo = max(l, 0);
+        hi = min(r, self.n);
+        if lo < hi { self.__assign_rec(0, 0, self.n, lo, hi, x); }
+    }
+
+    #[doc("範囲 r（l..r または l..=r）の各要素を x にする。")]
+    def assign(self, r: Range, x: int) {
+        self.assign(r.lo, r.hi + r.incl, x);
+    }
+
+    #[doc("半開区間 [l, r) の和を返す。空区間は 0。")]
+    def sum(self, l: int, r: int) -> int {
+        lo = max(l, 0);
+        hi = min(r, self.n);
+        if lo >= hi { return 0; }
+        return self.__sum_rec(0, 0, self.n, lo, hi);
+    }
+
+    #[doc("範囲 r（l..r または l..=r）の和を返す。空区間は 0。")]
+    def sum(self, r: Range) -> int {
+        return self.sum(r.lo, r.hi + r.incl);
+    }
+
+    #[doc("半開区間 [l, r) の最小値を返す。空区間は INT_MAX。")]
+    def min(self, l: int, r: int) -> int {
+        lo = max(l, 0);
+        hi = min(r, self.n);
+        if lo >= hi { return INT_MAX; }
+        return self.__min_rec(0, 0, self.n, lo, hi);
+    }
+
+    #[doc("範囲 r（l..r または l..=r）の最小値を返す。空区間は INT_MAX。")]
+    def min(self, r: Range) -> int {
+        return self.min(r.lo, r.hi + r.incl);
+    }
+
+    #[doc("半開区間 [l, r) の最大値を返す。空区間は INT_MIN。")]
+    def max(self, l: int, r: int) -> int {
+        lo = max(l, 0);
+        hi = min(r, self.n);
+        if lo >= hi { return INT_MIN; }
+        return self.__max_rec(0, 0, self.n, lo, hi);
+    }
+
+    #[doc("範囲 r（l..r または l..=r）の最大値を返す。空区間は INT_MIN。")]
+    def max(self, r: Range) -> int {
+        return self.max(r.lo, r.hi + r.incl);
+    }
+
+    #[property]
+    #[doc("全要素の和を返す。要素が無ければ 0。")]
+    def all_sum(ro self) -> int {
+        return self.d[6];
+    }
+
+    #[property]
+    #[doc("全要素の最小値を返す。要素が無ければ INT_MAX。")]
+    def all_min(ro self) -> int {
+        return self.d[3];
+    }
+
+    #[property]
+    #[doc("全要素の最大値を返す。要素が無ければ INT_MIN。")]
+    def all_max(ro self) -> int {
+        return self.d[0];
+    }
+
+    #[doc("位置 i の要素を返す。範囲外は実行時エラー。")]
+    def get(ro self, i: int) -> int {
+        self.__check_index(i);
+        return self.__get_rec(0, 0, self.n, i);
+    }
+
+    #[doc("位置 i の値を x に置き換える。範囲外は実行時エラー。")]
+    def set(self, i: int, x: int) {
+        self.__check_index(i);
+        self.__assign_rec(0, 0, self.n, i, i + 1, x);
+    }
+
+    #[doc("t[i] で位置 i の要素を返す。get(i) と同じ。O(log n)。")]
+    def __getitem__(ro self, i: int) -> int {
+        return self.get(i);
+    }
+
+    #[doc("t[i] = x で位置 i の値を x に置き換える。set(i, x) と同じ。O(log n)。")]
+    def __setitem__(self, i: int, x: int) {
+        self.set(i, x);
+    }
+}
+
+def __beats_index_error() -> int {
+    __spell_stderr_chars("エラー: SegTreeBeats の添え字が範囲外です\n"._chars);
+    exit(1);
+    return 0;
+}
+
 # 2次元・3次元の座標。N は
 # 次元で、成分は x / y（3次元なら z も）。リテラル `{x, y}` / `{x, y, z}`
 # は Pos<2> / Pos<3> の構築への糖衣。

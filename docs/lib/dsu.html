@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../search.js"></script>
+<script defer src="../site.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -50,6 +51,7 @@
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="segtreebeats.html">SegTreeBeats</a></li>
     <li><a href="dsu.html" class="here">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
@@ -142,7 +144,7 @@
 <p>素集合データ構造（Union-Find）です。要素 0..n-1 について「同じ集合に属するか」の判定と集合同士の併合を、どちらもほぼ定数時間で行います。連結成分の管理が典型的な用途です。</p>
 <p><code>find</code> は経路半減（辿りながら各要素を祖父へ付け替える）で木を浅く保ち、<code>merge</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、操作の償却計算量はアッカーマン関数の逆関数のオーダーになります。内部は AtCoder Library と同じく配列1本で、根には要素数の負数を、それ以外には親の添え字を持ちます。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>DSU(n: int)</code></td><td>要素 0..n-1、各要素が自分の集合で構築する</td></tr>
   <tr id="m-find"><td><code>find(x: int) -&gt; int</code></td><td><code>x</code> の属する集合の根を返す。内部状態を書き換える（経路圧縮）</td></tr>

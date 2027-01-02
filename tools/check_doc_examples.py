@@ -17,6 +17,10 @@ docs/*.html（reference / sugar / guide / index など）の例は手書きで�
                                        （コードの figcaption を小文字にしたファイル名で保存）
 
 直後に out が無いコード（説明用の断片）は検査しない。
+
+検査対象から黙って外れる例を作らないため、次はエラーにする。
+  - 上の形で読めない <figure>（属性や class の追加、figcaption と pre 以外の子要素など）
+  - コードの直後に続いていない out（間に文章や要素を挟んだもの）
 実行例は明記されていない限り終了コード 0 を期待する。
 
 使い方:
@@ -38,8 +42,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 FIGURE = re.compile(
-    r'<figure class="(code|out)">\s*<figcaption>(.*?)</figcaption>\s*<pre>(.*?)</pre>\s*</figure>',
+    r'<figure class="(code|out)">\s*<figcaption>((?:(?!</figcaption>).)*)</figcaption>'
+    r'\s*<pre>((?:(?!</pre>).)*)</pre>\s*</figure>',
     re.S)
+FIGURE_START = re.compile(r"<figure\b", re.I)
 # 実行しないコード（エディタの設定ファイルなど）。figcaption が *.SP でないものは
 # 出力の figure が付かないので、ここへ来ることはない。
 PROGRAM_ARGS = ["xyz"]
@@ -51,29 +57,37 @@ def plain(fragment):
 
 
 def split_pages(path):
-    """(行番号, コードの caption, コード, [(出力の caption, 本文)]) を返す。
+    """(行番号, コードの caption, コード, [(出力の caption, 本文)]) の一覧を返す。
 
     out の figure は、コードの直後（間に空白しかない）に続くものだけを組にする。
-    間に文章が挟まる単独の out（エラー表示の例など）は検査しない。
+    読めない figure や組にならない out があれば ValueError を送出する。
     """
     source = path.read_text(encoding="utf-8")
-    figures = [(m.group(1), plain(m.group(2)), plain(m.group(3)),
-                source[:m.start()].count("\n") + 1, m.start(), m.end())
-               for m in FIGURE.finditer(source)]
-    i = 0
-    while i < len(figures):
-        kind, caption, body, line, _, end = figures[i]
-        i += 1
-        if kind != "code":
-            continue
-        outs = []
-        while (i < len(figures) and figures[i][0] == "out"
-               and not source[end:figures[i][4]].strip()):
-            outs.append((figures[i][1], figures[i][2]))
-            end = figures[i][5]
-            i += 1
-        if outs:
-            yield line, caption, body, outs
+
+    def line_of(position):
+        return source.count("\n", 0, position) + 1
+
+    matches = list(FIGURE.finditer(source))
+    parsed = {m.start() for m in matches}
+    errors = [f"{line_of(m.start())}: 解釈できない <figure> があります"
+              for m in FIGURE_START.finditer(source) if m.start() not in parsed]
+    pairs = []
+    outs, end = None, 0
+    for m in matches:
+        kind, caption, body = m[1], plain(m[2]), plain(m[3])
+        if kind == "code":
+            outs = []
+            pairs.append((line_of(m.start()), caption, body, outs))
+        elif outs is not None and not source[end:m.start()].strip():
+            outs.append((caption, body))
+        else:
+            outs = None
+            errors.append(f"{line_of(m.start())}: [{caption}] "
+                          "出力の figure がコードの直後にありません")
+        end = m.end()
+    if errors:
+        raise ValueError("\n".join(f"{path}:{error}" for error in errors))
+    return [pair for pair in pairs if pair[3]]
 
 
 def build_case(line, caption, body, outs):
@@ -165,7 +179,12 @@ def main():
 
     cases = []
     for path in pages:
-        for line, caption, body, outs in split_pages(path):
+        try:
+            pairs = split_pages(path)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+        for line, caption, body, outs in pairs:
             try:
                 cases.append((path, build_case(line, caption, body, outs)))
             except ValueError as error:

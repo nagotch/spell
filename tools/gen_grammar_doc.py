@@ -21,6 +21,9 @@ import sys
 import textwrap
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+from docs_layout import DESIGN_NOTES, NAV, header_links, side_links  # noqa: E402
+
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 SOURCE = DOCS / "grammar.ebnf"
 OUTPUT = DOCS / "grammar.html"
@@ -197,20 +200,6 @@ def anchor(number):
     return f"s{int(chapter):02}" + (f"-{section}" if section else "")
 
 
-PAGES = [("index.html", "概要"), ("guide.html", "言語ツアー"),
-         ("reference.html", "リファレンス"), ("grammar.html", "文法書"),
-         ("lib/index.html", "ライブラリ"), ("sugar.html", "糖衣集"),
-         ("method-chain.html", "チェーン集"), ("editor.html", "エディタ連携")]
-
-
-def page_links(indent, wrap):
-    lines = []
-    for href, label in PAGES:
-        here = ' class="here"' if href == OUTPUT.name else ""
-        lines.append(indent + wrap.format(f'<a href="{href}"{here}>{label}</a>'))
-    return lines
-
-
 def render(source):
     title, lede, blocks, rules = parse(source)
     defined = set(rules)
@@ -249,6 +238,7 @@ def render(source):
         '<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&family=BIZ+UDGothic&display=swap" rel="stylesheet">',
         '<link rel="stylesheet" href="style.css">',
         '<script defer src="search.js"></script>',
+        '<script defer src="site.js"></script>',
         "</head>",
         "<body>",
         '<div class="wrap">',
@@ -256,8 +246,7 @@ def render(source):
         '<header class="mast">',
         '  <a class="brand" href="index.html">spell<span class="dot">.</span></a>',
         "  <nav>",
-        *page_links("    ", "{}"),
-        '    <a href="https://github.com/nagotch/spell">GitHub</a>',
+        *header_links(OUTPUT.name),
         "  </nav>",
         "</header>",
         "",
@@ -269,8 +258,7 @@ def render(source):
         "  </ul>",
         '  <p class="side-h">ドキュメント</p>',
         '  <ul class="side-list">',
-        *page_links("    ", "<li>{}</li>"),
-        '    <li><a href="https://github.com/nagotch/spell/blob/main/docs/language-design.md">設計メモ</a></li>',
+        *side_links([*NAV, DESIGN_NOTES], OUTPUT.name),
         "  </ul>",
         "</aside>",
         '<main class="main">',
