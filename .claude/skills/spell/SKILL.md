@@ -39,7 +39,7 @@ spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 
 - `src/std/*.sp` — 組み込み型・関数の実装。挙動の正本（`src/prelude.sp` はこれらの import のみ）
 - `docs/lib/<名前>.html` — 型・関数ごとのリファレンス
-- `docs/reference.html` — 言語仕様（文法、スコープ、入出力）、`docs/sugar.html` — 糖衣の一覧
+- `docs/reference.html` — 言語仕様（文法、スコープ、入出力）、`docs/sugar.html` — 糖衣の一覧、`docs/cli.html` — 実行・提出・計算量の見積もり
 - `docs/language-design.md` は設計メモで、未実装や旧仕様を含む。検索対象に含めない
 
 ## Python との違い（先に読む）
@@ -313,6 +313,8 @@ true true 3 2
 - `map` `filter` `count_if` `find_if`（無ければ -1）`any(pred)` `all(pred)` `sorted_by` `sorted_with` `min_by` `max_by` は関数を取る。
   `_ * 2`、`_1 + _2`、`x => ...`、関数名のどれでも渡せる。`scan(f)` は累積
 - `map` `filter` `count_if` `any` `all` `sum` は (添え字, 要素) を受ける 2 引数の関数も取る（`a.filter((i, x) => i % 2 == 0)`、`a.map(_1 * _2)`）。`_1` だけの式は 1 引数扱いで、要素を指す
+- 順列の全探索は `for p in perms(n):` / `for p in a.perms:`（辞書順、重複なし）。その場で進めるなら `a.next_perm()` / `a.prev_perm()`（最後なら false）
+- 進数変換は `x.digits(b)` / `x.digits(b, len)` / `ds.from_digits(b)`（上位の桁が先頭）と `x.to_base(b)` / `s.from_base(b)`（2〜36 進）
 - `sum` は空配列で 0。空の `min` / `max` は実行時エラー
 - 変換して足すなら `a.sum(_ * _)` / `a.sum(f)`（中間配列を作らない。`map(f).sum` より短い）
 - `sort()` は不安定。順序を保つなら `sort_by(key)` / `sort_with(cmp)`（`cmp` は「a が厳密に前なら true」）

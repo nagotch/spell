@@ -76,6 +76,11 @@ PURPOSES = [
     ("整数の計算と bit 操作", [("int", "int.html"), ("gcd", "gcd.html"),
                                ("ceil_div", "ceil_div.html"), ("abs", "abs.html")]),
     ("繰り返しと連番", [("Range", "range.html"), ("iota", "iota.html")]),
+    ("順列を全探索する", [("perms", "perms.html"), ("next_perm", "array.html#m-next_perm"),
+                        ("prev_perm", "array.html#m-prev_perm")]),
+    ("進数を変換する", [("digits / to_base", "int.html#search-進数変換"),
+                        ("from_digits", "array.html#m-from_digits"),
+                        ("from_base", "str.html#m-from_base")]),
     ("ファイルと引数", [("args", "args.html"), ("read_file", "read_file.html"),
                         ("write_file", "write_file.html")]),
 ]
@@ -136,6 +141,9 @@ PAGES = [
              "<code>sep.join(a)</code> の形で使う", "join"),
             ("to_int() -> int", "atoi 式の変換。先頭の空白（スペース・タブ・改行など）と符号を読み、"
              "数字が続く間だけ読む。数字以外で止まり、数字が無ければ 0。プロパティ（<code>s.to_int</code> とも書ける）", "to_int"),
+            ("from_base(b: int) -> int", "<code>b</code> 進法（2 以上 36 以下）の文字列を整数にする", "from_base",
+             "英字は大文字でも小文字でもよく、先頭の <code>-</code> / <code>+</code> を 1 つ受け付ける。"
+             "<code>to_int</code> と違い全体を検査し、空文字列（符号だけを含む）、進数外の文字（前後の空白も）、<code>int</code> に収まらない値、範囲外の <code>b</code> は実行時エラー"),
             ("replace(old: str, new: str) -> str", "<code>old</code> の重ならない出現を左から全部 "
              "<code>new</code> に置き換えた新しい文字列。<code>old</code> が空文字列の場合は、"
              "各文字の間と両端に <code>new</code> を挟む（Python と同じ）", "replace"),
@@ -173,7 +181,7 @@ PAGES = [
                     "stdout": "true\ntrue\n4\n-1\ntrue\n",
                 }),
             ]),
-            ("分割と変換", ["split", "join", "to_int", "replace", "strip", "upper", "lower", "rev"], [
+            ("分割と変換", ["split", "join", "to_int", "from_base", "replace", "strip", "upper", "lower", "rev"], [
                 ("example", {
                     "title": "split / join / to_int",
                     "code": "<< \"a,b,,c\".split(\",\")\n<< \"-\".join([\"a\", \"b\", \"c\"])\n<< \"  -42abc\".to_int()",
@@ -286,6 +294,28 @@ PAGES = [
             "title": "全部分集合の和（bits）と、サブマスクの列挙（submasks）",
             "code": "a = [3, 1, 4, 1]\nn = 4\nbest = 0\nfor mask in 1 << n:\n    s = 0\n    for i in mask.bits:\n        s += a[i]\n    best = max(best, s if s % 2 == 0 else 0)\n<< best\nfor sub in 0b1011.submasks:\n    print(sub, end=\" \")\nprint(\"\")",
             "stdout": "8\n0 1 2 3 8 9 10 11 \n",
+        }),
+        ("h2", "進数変換"),
+        ("methods", [
+            ("digits(b: int) -> [int]", "非負の整数を <code>b</code> 進法（<code>b &gt;= 2</code>）の桁の配列にする", "digits",
+             "<b>上位の桁が先頭</b>で、<code>0.digits(b)</code> は <code>[0]</code>。"
+             "<code>b &lt; 2</code> と負の整数は実行時エラー"),
+            ("digits(b: int, len: int) -> [int]", "長さが <code>len</code> になるまで先頭を 0 で埋める。<code>len</code> は最小の長さで、"
+             "桁数が <code>len</code> より多いときは切り捨てずに全桁を返す（<code>len</code> が 0 以下なら <code>digits(b)</code> と同じ）", "digits_len"),
+            ("to_base(b: int) -> str", "<code>b</code> 進法（2 以上 36 以下）の文字列にする", "to_base",
+             "10 以上の桁は小文字の <code>a</code>-<code>z</code>、負の数は先頭に <code>-</code>、0 は <code>\"0\"</code>。"
+             "範囲外の <code>b</code> は実行時エラー。"
+             "負の数のリテラルは <code>(-255).to_base(16)</code> のように括弧で囲む"),
+        ], [
+            ("桁の配列", ["digits", ("digits_len", "digits(b, len)")]),
+            ("文字列", ["to_base"]),
+        ]),
+        ("p", "逆向きは <a href=\"array.html#m-from_digits\">[int].from_digits(b)</a> と "
+              "<a href=\"str.html#m-from_base\">str.from_base(b)</a> です。"),
+        ("example", {
+            "title": "進数変換",
+            "code": "<< 13.digits(2)\n<< 5.digits(2, 4)\n<< 5.digits(2, 2)\n<< 0.digits(16)\n<< 255.to_base(16)\n<< (-5).to_base(2)\n<< 13.digits(2).from_digits(2)",
+            "stdout": "1 1 0 1\n0 1 0 1\n1 0 1\n0\nff\n-101\n13\n",
         }),
         ("h2", "反復"),
         ("p", "<code>for i in n</code> のように整数を反復対象にすると、<code>__iter__</code> が "
@@ -406,6 +436,17 @@ PAGES = [
              "プロパティなので括弧を省略して <code>a.sorted</code> とも書ける", "sorted"),
             ("unique() -> [T]", "最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)。"
              "プロパティ（<code>a.unique</code> とも書ける）", "unique"),
+            ("next_perm() -> bool", "辞書順で次の順列にその場で書き換えて <code>true</code>。"
+             "最後の順列（降順）なら昇順に戻して <code>false</code>", "next_perm",
+             "重複する要素があっても異なる順列を 1 回ずつ辿り、空と 1 要素は <code>false</code>。"
+             "要素型に <code>__lt__</code> が必要。O(n)"),
+            ("prev_perm() -> bool", "辞書順で前の順列にその場で書き換えて <code>true</code>。最初の順列（昇順）なら降順に戻して <code>false</code>。O(n)", "prev_perm"),
+            ("perms", "昇順に並べた状態から、異なる順列を辞書順にすべて辿る反復対象（プロパティ。<code>for p in a.perms:</code>）。"
+             "元の配列は変わらない。詳しくは <a href=\"perms.html\">perms</a>", "perms"),
+            ("from_digits(b: int) -> int", "<code>[int]</code> 専用。"
+             "<b>上位の桁が先頭</b>の配列を <code>b</code> 進法（<code>b &gt;= 2</code>）の整数にする", "from_digits",
+             "空配列は 0。各要素の範囲は調べない（<code>[1, 12].from_digits(10)</code> は 22）。"
+             "<code>b &lt; 2</code> は実行時エラー"),
             ("compress() -> [int]", "座標圧縮。各要素を、配列内の異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列", "compress",
              "元の配列は変わらず、空配列は空。要素型に <code>__lt__</code> と <code>__eq__</code> が必要。"
              "<code>[int]</code> は基数ソートで O(n)（<code>--backend=asm</code> では O(n log n)）、その他は O(n log n)。"
@@ -547,7 +588,8 @@ PAGES = [
                     "stdout": "true false\ntrue true\ntrue false\nfalse true\nfalse true\ntrue false\ntrue\ntrue true\n",
                 }),
             ]),
-            ("並べ替え", ["sort", "sorted", "sort_by", "sorted_by", "sort_with", "sorted_with", "rev"], [
+            ("並べ替え", ["sort", "sorted", "sort_by", "sorted_by", "sort_with", "sorted_with", "rev",
+                        "next_perm", "prev_perm"], [
                 ("warn", "<code>sort()</code> は安定ソートではありません。"
                          "<code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> は安定ソートです。"),
                 ("example", {
@@ -567,7 +609,8 @@ PAGES = [
                     "stdout": "fig kiwi apple banana\nfig\nbanana\n5 4 3 1 1\n30 10 10 50\n3\n2\n-1\n",
                 }),
             ]),
-            ("変換", ["map", "filter", "unique", "compress", ("transpose", "transpose / rotate")], [
+            ("変換", ["map", "filter", "unique", "compress", ("transpose", "transpose / rotate"),
+                     "perms", "from_digits"], [
                 ("example", {
                     "title": "unique と座標圧縮",
                     "code": "a = [30, 10, 30, 20]\n<< a.unique\n<< a.compress\n<< a.sorted.unique\n<< a",
@@ -1882,6 +1925,47 @@ PAGES = [
     "related": ["range", "array"],
 },
 
+# ---------------------------------------------------------------- perms
+{
+    "slug": "perms",
+    "name": "perms",
+    "kind": "関数",
+    "group": "数学と探索",
+    "summary": "順列を辞書順にすべて辿る",
+    "keywords": ["順列", "全探索", "permutation", "next_permutation", "next_perm", "prev_perm", "並べ替え"],
+    "signature": "def perms(n: int) -> Permutations<int>",
+    "intro": [
+        "<code>perms(n)</code> は <code>0</code> から <code>n - 1</code> までの順列を辞書順にすべて辿る反復対象です。"
+        "<code>n == 0</code> なら空の順列を 1 回、<code>n &lt; 0</code> なら何も返しません。",
+        "配列の要素を並べるときは <code>a.perms</code> を使います。昇順に並べた状態から始め、<b>同じ並びは 1 回だけ</b>返します。"
+        "元の配列は変わりません。",
+    ],
+    "sections": [
+        ("p", "順列は 1 つずつ作り、全体の配列は作りません。渡される <code>p</code> は毎回独立した <code>[T]</code> なので、"
+              "ループの中で書き換えたり保存したりしても次の周回に影響しません（<code>p</code> 自体への代入はできません）。"),
+        ("example", {
+            "title": "順列の全探索",
+            "code": "for p in perms(3):\n    << p\nfor p in [2, 1, 1].perms:\n    << p",
+            "stdout": "0 1 2\n0 2 1\n1 0 2\n1 2 0\n2 0 1\n2 1 0\n1 1 2\n1 2 1\n2 1 1\n",
+        }),
+        ("h2", "next_perm / prev_perm"),
+        ("p", "配列をその場で次（前）の順列に書き換えます。全体を辿るときは、昇順に並べてから "
+              "<code>false</code> が返るまで繰り返します。<code>perms</code> と違って周回ごとの複製が無いため、いちばん高速です。"),
+        ("example", {
+            "title": "その場で次の順列へ",
+            "code": "a = [1, 3, 2]\n<< a.next_perm()\n<< a\n<< a.prev_perm()\n<< a\nb = [3, 2, 1]\n<< b.next_perm()\n<< b",
+            "stdout": "true\n2 1 3\ntrue\n1 3 2\nfalse\n1 2 3\n",
+        }),
+        ("h2", "Permutations / PermutationIter"),
+        ("p", "<code>perms</code> と <code>a.perms</code> が返す <code>Permutations&lt;T&gt;</code> は開始の並びを持つ値で、"
+              "<code>for</code> のたびに反復子 <code>PermutationIter&lt;T&gt;</code> を作ります。変数に入れて何度でも辿れます。どちらも直接作るものではありません。"),
+    ],
+    "sugar": [
+        ("@ 系の繰り返し（糖衣集 §03）", "../sugar.html#sugar-repeat"),
+    ],
+    "related": ["array", "iota", "int"],
+},
+
 # ---------------------------------------------------------------- FileData
 {
     "slug": "filedata",
@@ -2833,3 +2917,79 @@ PAGES = [
     "related": ["dict", "deque", "zero_int", "zero_inf"],
 },
 ]
+
+
+# 各ページから言語仕様へ戻るリンク。slug → (reference.html の id, 表示名)
+_COLLECTIONS = ("s11", "§11 コレクション")
+_INPUT = ("search-入力", "§13 入力")
+_OUTPUT = ("search-出力", "§13 出力")
+_FILES = ("search-コマンドライン引数とファイル", "§13 コマンドライン引数とファイル")
+_ORDERED = ("search-orderedset-orderedmap-昇順に保つ集合と辞書", "§11 OrderedSet / OrderedMap")
+_RANGES = ("search-segtree-lazysegtree-dsu", "§11 SegTree / LazySegTree / SegTreeBeats / DSU")
+_MODINT = ("search-mint99-mint17-frac-剰余と有理数", "§11 剰余と有理数")
+_POS = ("search-pos2-pos3-座標", "§11 座標")
+_MIN_MAX = ("min-max-abs", "§05 min / max / abs")
+
+REFERENCE = {
+    "int": ("search-int", "§09 int"),
+    "bool": ("search-bool", "§09 bool"),
+    "str": ("search-str", "§09 str"),
+    "chr": ("search-str", "§09 str"),
+    "array": ("search-配列-t", "§09 配列"),
+    "range": ("search-range", "§10 Range"),
+    "iota": ("search-連番の配列-to_array-iota", "§10 連番の配列"),
+    "first_true": ("search-二分探索-first_true-last_true", "§10 二分探索"),
+    "dict": ("search-dict-k-v-辞書", "§11 Dict"),
+    "deque": ("search-deque-t-両端キュー", "§11 Deque"),
+    "set": ("search-set-t-集合", "§11 Set"),
+    "orderedset": _ORDERED,
+    "orderedmap": _ORDERED,
+    "heap": ("search-heap-t-優先度付きキュー", "§11 Heap"),
+    "segtree": _RANGES,
+    "lazysegtree": _RANGES,
+    "dsu": _RANGES,
+    "segtreebeats": _RANGES,
+    "perms": ("search-順列の全列挙-perms-next_perm", "§10 順列の全列挙"),
+    "compress": ("search-compress", "§11 座標圧縮"),
+    "modint": _MODINT,
+    "mint99": _MODINT,
+    "mint17": _MODINT,
+    "frac": _MODINT,
+    "filedata": ("search-filedata-read_file-の結果", "§11 FileData"),
+    "pos2": _POS,
+    "pos3": _POS,
+    "dir4": ("search-dir4-dir8-方向定数", "§11 方向定数"),
+    "option": ("enum-match", "§07 enum と match"),
+    "gcd": ("gcd-lcm", "§05 gcd と lcm"),
+    "ceil_div": ("ceil-div", "§05 ceil_div"),
+    "min": _MIN_MAX,
+    "max": _MIN_MAX,
+    "abs": _MIN_MAX,
+    "print": _OUTPUT,
+    "eprint": _OUTPUT,
+    "print_int": _OUTPUT,
+    "print_str": _OUTPUT,
+    "print_yn": _INPUT,
+    "read_int": _INPUT,
+    "read_ints": _INPUT,
+    "read_ints2": _INPUT,
+    "read_ints_dec": _INPUT,
+    "read_token": _INPUT,
+    "read_str": _INPUT,
+    "read_tokens": _INPUT,
+    "read_line": _INPUT,
+    "args": _FILES,
+    "read_file": _FILES,
+    "write_file": _FILES,
+    "exit": _FILES,
+    "zero_int": _COLLECTIONS,
+    "zero_bool": _COLLECTIONS,
+    "zero_str": _COLLECTIONS,
+    "zero_float": ("search-float", "§09 float"),
+    "zero_inf": ("search-inf", "§09 inf"),
+    "zero_pos2": _POS,
+    "zero_pos3": _POS,
+    "zero_mint99": _MODINT,
+    "zero_mint17": _MODINT,
+    "zero_frac": _MODINT,
+}

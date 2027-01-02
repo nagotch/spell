@@ -20,6 +20,7 @@
     <a href="../index.html">概要</a>
     <a href="../guide.html">言語ツアー</a>
     <a href="../reference.html">リファレンス</a>
+    <a href="../cli.html">実行と提出</a>
     <a href="../grammar.html">文法書</a>
     <a href="index.html" class="here">ライブラリ</a>
     <a href="../sugar.html">糖衣集</a>
@@ -73,6 +74,7 @@
   <details class="side-group">
     <summary class="side-h">数学と探索</summary>
     <ul class="side-list">
+    <li><a href="perms.html">perms</a></li>
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
@@ -147,6 +149,7 @@
     <li><a href="../index.html">概要</a></li>
     <li><a href="../guide.html">言語ツアー</a></li>
     <li><a href="../reference.html">リファレンス</a></li>
+    <li><a href="../cli.html">実行と提出</a></li>
     <li><a href="../grammar.html">文法書</a></li>
     <li><a href="../sugar.html">糖衣集</a></li>
     <li><a href="../method-chain.html">チェーン集</a></li>
@@ -158,12 +161,13 @@
 <p class="eyebrow"><a href="index.html">ライブラリ</a> — <a href="index.html#search-基本の型">基本の型</a> — クラス</p>
 <h1 class="page" id="search-array-t">array&lt;T&gt;</h1>
 <p class="lede">配列。リテラル [1, 2, 3] が作る、要素型 T の列</p>
+<p class="see">言語仕様: <a href="../reference.html#search-配列-t">リファレンス §09 配列</a></p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>class array&lt;T&gt;</pre>
 </figure>
 <p><code>[1, 2, 3]</code>・<code>[fill; n]</code>・<code>[]</code> で作ります。配列は<strong>値</strong>で、<code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わりません。無印の関数引数は読み取り専用です。</p>
-<details class="fine">
+<details class="detail-box">
 <summary>細則: 生成・コピー・容量</summary>
 <ul>
   <li>配列リテラル <code>[1, 2, 3]</code>、詰め物つきの生成 <code>[fill; n]</code>、空の <code>[]</code> が作ります。リテラルは評価のたびに新しい配列が作られます（前に作った配列が上書きされることはありません）</li>
@@ -179,8 +183,8 @@
   <p><a class="mi-group" href="#g-演算子と特殊メソッド">演算子と特殊メソッド</a> <span><a href="#m-add"><code>a + b</code></a> <a href="#m-mul"><code>a * n</code></a> <a href="#m-eq"><code>a == b</code></a> <a href="#m-lt"><code>a &lt; b</code></a> <a href="#m-hash"><code>__hash__</code></a> <a href="#m-str"><code>__str__</code></a></span></p>
   <p><a class="mi-group" href="#g-集約">集約</a> <span><a href="#m-sum"><code>sum</code></a> <a href="#m-sum_fn"><code>sum(f)</code></a> <a href="#m-sum_indexed"><code>sum((i, x))</code></a> <a href="#m-sum_range"><code>sum(l..r)</code></a> <a href="#m-min"><code>min / max</code></a> <a href="#m-min_by"><code>min_by / max_by</code></a> <a href="#m-count"><code>count</code></a> <a href="#m-count_if"><code>count_if</code></a> <a href="#m-cumsum"><code>cumsum</code></a> <a href="#m-scan"><code>scan</code></a></span></p>
   <p><a class="mi-group" href="#g-検索と判定">検索と判定</a> <span><a href="#m-in"><code>v in a</code></a> <a href="#m-find_if"><code>find_if</code></a> <a href="#m-any"><code>any</code></a> <a href="#m-all"><code>all</code></a></span></p>
-  <p><a class="mi-group" href="#g-並べ替え">並べ替え</a> <span><a href="#m-sort"><code>sort</code></a> <a href="#m-sorted"><code>sorted</code></a> <a href="#m-sort_by"><code>sort_by</code></a> <a href="#m-sorted_by"><code>sorted_by</code></a> <a href="#m-sort_with"><code>sort_with</code></a> <a href="#m-sorted_with"><code>sorted_with</code></a> <a href="#m-rev"><code>rev</code></a></span></p>
-  <p><a class="mi-group" href="#g-変換">変換</a> <span><a href="#m-map"><code>map</code></a> <a href="#m-filter"><code>filter</code></a> <a href="#m-unique"><code>unique</code></a> <a href="#m-compress"><code>compress</code></a> <a href="#m-transpose"><code>transpose / rotate</code></a></span></p>
+  <p><a class="mi-group" href="#g-並べ替え">並べ替え</a> <span><a href="#m-sort"><code>sort</code></a> <a href="#m-sorted"><code>sorted</code></a> <a href="#m-sort_by"><code>sort_by</code></a> <a href="#m-sorted_by"><code>sorted_by</code></a> <a href="#m-sort_with"><code>sort_with</code></a> <a href="#m-sorted_with"><code>sorted_with</code></a> <a href="#m-rev"><code>rev</code></a> <a href="#m-next_perm"><code>next_perm</code></a> <a href="#m-prev_perm"><code>prev_perm</code></a></span></p>
+  <p><a class="mi-group" href="#g-変換">変換</a> <span><a href="#m-map"><code>map</code></a> <a href="#m-filter"><code>filter</code></a> <a href="#m-unique"><code>unique</code></a> <a href="#m-compress"><code>compress</code></a> <a href="#m-transpose"><code>transpose / rotate</code></a> <a href="#m-perms"><code>perms</code></a> <a href="#m-from_digits"><code>from_digits</code></a></span></p>
 </nav>
 <h3 id="g-読み取りと切り出し">読み取りと切り出し</h3>
 <table class="methods">
@@ -383,6 +387,8 @@ true true</pre>
   <tr id="m-sort_with"><td><code>sort_with(cmp: fn(T, T) -&gt; bool)</code></td><td>比較関数 <code>cmp(a, b)</code>（<code>a</code> が <code>b</code> より厳密に前なら真。C++ 式）でインプレースに安定ソートする。<code>ro</code> の配列には呼べない</td></tr>
   <tr id="m-sorted_with"><td><code>sorted_with(cmp: fn(T, T) -&gt; bool) -&gt; [T]</code></td><td>比較関数 <code>cmp</code> で安定ソートした新しい配列。最悪 O(n log n)</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）</td></tr>
+  <tr id="m-next_perm"><td><code>next_perm() -&gt; bool</code></td><td>辞書順で次の順列にその場で書き換えて <code>true</code>。最後の順列（降順）なら昇順に戻して <code>false</code><details class="row-detail"><summary></summary>重複する要素があっても異なる順列を 1 回ずつ辿り、空と 1 要素は <code>false</code>。要素型に <code>__lt__</code> が必要。O(n)</details></td></tr>
+  <tr id="m-prev_perm"><td><code>prev_perm() -&gt; bool</code></td><td>辞書順で前の順列にその場で書き換えて <code>true</code>。最初の順列（昇順）なら降順に戻して <code>false</code>。O(n)</td></tr>
 </table>
 <p class="warn"><code>sort()</code> は安定ソートではありません。<code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> は安定ソートです。</p>
 <figure class="code">
@@ -417,6 +423,8 @@ banana
   <tr id="m-unique"><td><code>unique() -&gt; [T]</code></td><td>最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)。プロパティ（<code>a.unique</code> とも書ける）</td></tr>
   <tr id="m-compress"><td><code>compress() -&gt; [int]</code></td><td>座標圧縮。各要素を、配列内の異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列<details class="row-detail"><summary></summary>元の配列は変わらず、空配列は空。要素型に <code>__lt__</code> と <code>__eq__</code> が必要。<code>[int]</code> は基数ソートで O(n)（<code>--backend=asm</code> では O(n log n)）、その他は O(n log n)。Dict は使わない。プロパティ（<code>a.compress</code> とも書ける）。順位から元の値を引くには <code>a.sorted.unique</code> か <a href="compress.html">Compress</a> を使う</details></td></tr>
   <tr id="m-transpose"><td><code>transpose</code><br><code>rotate_cw</code><br><code>rotate_ccw</code></td><td>2 次元グリッド（<code>[[T]]</code> と <code>[str]</code>）の転置・時計回り 90 度回転・反時計回り 90 度回転を新しい配列で返す（元は変わらない。プロパティとして <code>g.rotate_cw</code> と書く）<details class="row-detail"><summary></summary><code>rotate_cw</code> は <code>g.rev.transpose</code>、<code>rotate_ccw</code> は <code>g.transpose.rev</code> と同じ。空配列は空配列。行の長さがそろっていなければ実行時エラー（「行の長さがそろっていません」。debug では位置つき）。h×0 のグリッドの転置は <code>[]</code>。O(h·w)</details></td></tr>
+  <tr id="m-perms"><td><code>perms</code></td><td>昇順に並べた状態から、異なる順列を辞書順にすべて辿る反復対象（プロパティ。<code>for p in a.perms:</code>）。元の配列は変わらない。詳しくは <a href="perms.html">perms</a></td></tr>
+  <tr id="m-from_digits"><td><code>from_digits(b: int) -&gt; int</code></td><td><code>[int]</code> 専用。<b>上位の桁が先頭</b>の配列を <code>b</code> 進法（<code>b &gt;= 2</code>）の整数にする<details class="row-detail"><summary></summary>空配列は 0。各要素の範囲は調べない（<code>[1, 12].from_digits(10)</code> は 22）。<code>b &lt; 2</code> は実行時エラー</details></td></tr>
 </table>
 <figure class="code">
   <figcaption>例 — unique と座標圧縮</figcaption>
@@ -478,7 +486,7 @@ for r in s.rotate_cw:
 57
 5 108 209</pre>
 </figure>
-<details class="fine">
+<details class="detail-box">
 <summary>細則: 渡せる関数の形と添え字の数え方</summary>
 <ul>
   <li>要素だけを受ける関数のほかに渡せる形です。2 引数のラムダ <code>(i, x) =&gt; ...</code>、複数文の <code>(i, x) =&gt;:</code>、関数名や関数型の値が使え、引数の型は推論されます</li>
@@ -489,7 +497,7 @@ for r in s.rotate_cw:
 <h2 id="search-添え字の範囲">添え字の範囲</h2>
 <p><code>a[i]</code> で使える添え字は、長さ <code>n</code> に対して <code>-n</code> から <code>n - 1</code> までです。<code>a[-1]</code> は最後の要素で、読み書きのどちらでも同じです。</p>
 <p class="warn">範囲外の添え字はエラーです。何周も回す繰り返しが要る場合は <code>a[i % a.len]</code> と明示的に書き、範囲外を値として判定したい場合は<a href="#search-安全添え字">安全添え字</a>を使ってください。</p>
-<details class="fine">
+<details class="detail-box">
 <summary>細則: 判定の時点・入れ子・str</summary>
 <ul>
   <li>負の添え字は末尾から数えます（<code>a[-n]</code> は先頭の要素）</li>
@@ -517,7 +525,7 @@ false
 true
 false</pre>
 </figure>
-<details class="fine">
+<details class="detail-box">
 <summary>細則: 書き方・評価の順序・使えない場所</summary>
 <ul>
   <li>対象の直後に <code>?</code> を1回だけ置き、後ろに通常の添え字の連鎖を続けます</li>
@@ -551,7 +559,7 @@ for i in 20:
 4
 20</pre>
 </figure>
-<details class="fine">
+<details class="detail-box">
 <summary>細則: 組み込み操作・対象にできる場所・容量</summary>
 <ul>
   <li><code>append</code> は prelude のメソッドではなく、コンパイラが処理する組み込み操作です（メソッドでは呼び出し元の変数を付け替えられないため）</li>
@@ -580,7 +588,7 @@ a[0] += [9]
 1
 2</pre>
 </figure>
-<details class="fine">
+<details class="detail-box">
 <summary>細則: 独立性と、全体を作り直す場合</summary>
 <p><code>b</code> の要素は <code>a</code> の値とは独立です。<code>a</code> の容量を倍々に広げながら足します（要素が配列などの値なら、足す分の深いコピーを含みます）。<code>a</code> には変数、<code>rw</code> 引数、<code>g[i]</code>、クラスや value class のフィールド、配列を回るループ変数が書けます。<code>a += a</code> のように同じ配列を右辺に書いても、足すのは追記前の要素です。</p>
 <p>次の場合は全体を作り直すので O(<code>a.len + b.len</code>) です。</p>
@@ -605,7 +613,7 @@ for x, y in zip(a, b):
   <figcaption>出力</figcaption>
 <pre>11 22 3</pre>
 </figure>
-<details class="fine">
+<details class="detail-box">
 <summary>細則: 対象の条件と書き戻し</summary>
 <ul>
   <li>対象は配列または文字列で、2個以上を指定します。対象の式は左から右へ1回ずつ評価します</li>
@@ -631,7 +639,7 @@ for x in a:
 <pre>60
 10 20 30</pre>
 </figure>
-<details class="fine">
+<details class="detail-box">
 <summary>細則: ArrayIter と借用モード</summary>
 <ul>
   <li><code>a.__iter__()</code> が返す反復子で、<code>Deque</code> の反復にも使われます</li>

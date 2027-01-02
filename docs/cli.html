@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>実行と提出 — spell</title>
+<meta name="description" content="spell のプログラムの実行、AtCoder への提出、debug と submit の違い、計算量の見積もりをまとめます。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script defer src="search.js"></script>
+<script defer src="site.js"></script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="mast">
+  <a class="brand" href="index.html">spell<span class="dot">.</span></a>
+  <nav>
+    <a href="index.html">概要</a>
+    <a href="guide.html">言語ツアー</a>
+    <a href="reference.html">リファレンス</a>
+    <a href="cli.html" class="here">実行と提出</a>
+    <a href="grammar.html">文法書</a>
+    <a href="lib/index.html">ライブラリ</a>
+    <a href="sugar.html">糖衣集</a>
+    <a href="method-chain.html">チェーン集</a>
+    <a href="editor.html">エディタ連携</a>
+    <a href="https://github.com/nagotch/spell">GitHub</a>
+  </nav>
+</header>
+
+<div class="layout">
+<aside class="side">
+  <p class="side-h">このページ</p>
+  <ul class="side-list">
+    <li><a href="#run">実行モード</a></li>
+    <li><a href="#submit">提出とバックエンド</a></li>
+    <li><a href="#modes">debug と submit</a></li>
+    <li><a href="#complexity">計算量の見積もり</a></li>
+  </ul>
+  <p class="side-h">ドキュメント</p>
+  <ul class="side-list">
+    <li><a href="index.html">概要</a></li>
+    <li><a href="guide.html">言語ツアー</a></li>
+    <li><a href="reference.html">リファレンス</a></li>
+    <li><a href="cli.html" class="here">実行と提出</a></li>
+    <li><a href="grammar.html">文法書</a></li>
+    <li><a href="lib/index.html">ライブラリ</a></li>
+    <li><a href="sugar.html">糖衣集</a></li>
+    <li><a href="method-chain.html">チェーン集</a></li>
+    <li><a href="editor.html">エディタ連携</a></li>
+    <li><a href="https://github.com/nagotch/spell/blob/main/docs/language-design.md">設計メモ</a></li>
+  </ul>
+</aside>
+<main class="main">
+
+<h1 class="page" id="search-実行と提出">実行と提出</h1>
+<p class="lede">
+  spell のプログラムの動かし方、AtCoder への提出、計算量の見積もりをまとめます。
+  言語の仕様は<a href="reference.html">リファレンス</a>にあります。
+</p>
+
+<table class="quick">
+  <tr><th>したいこと</th><th>コマンド</th></tr>
+  <tr><td><a href="#run">手元ですぐ実行する</a></td><td><code>spell main.sp</code></td></tr>
+  <tr><td><a href="#run">制限時間と引数を指定する</a></td><td><code>spell --timeout 2 main.sp -- hello</code></td></tr>
+  <tr><td><a href="#submit">AtCoder へ提出する（LLVM IR）</a></td><td><code>spell --submit -S main.sp</code> で出る <code>main.ll</code> を提出</td></tr>
+  <tr><td><a href="#complexity">計算量の目安を見る</a></td><td><code>spell --complexity main.sp</code></td></tr>
+  <tr><td><a href="#options">実行ファイルを作る</a></td><td><code>spell -o program main.sp</code></td></tr>
+</table>
+
+<h2 id="run">実行モード</h2>
+<p>
+  <code>spell main.sp</code> はコンパイルしてすぐ実行します。標準入出力・標準エラー出力・終了コードは実行プログラムのものがそのまま使われ、
+  <code>--</code> の後ろはすべてプログラムに渡ります。
+</p>
+<p>例えば、次を <code>greet.sp</code> に保存して実行します。<code>args()[0]</code> には指定したソース名が入ります。</p>
+<figure class="code">
+  <figcaption>GREET.SP</figcaption>
+<pre>a = args()
+print(a[1], read_int())</pre>
+</figure>
+<pre class="plain">printf '42\n' | spell --timeout 2 greet.sp -- hello
+# hello 42</pre>
+
+<h3 id="options">コマンドラインの指定</h3>
+<table>
+  <tr><th>指定</th><th>動作</th></tr>
+  <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> だけを出力する（中間ファイルは作業ディレクトリに残らない）</td></tr>
+  <tr><td><code>-S</code></td><td>LLVM IR を入力ファイル名のベース名に <code>.ll</code> を付けて（<code>main.sp</code> なら <code>main.ll</code>）カレントディレクトリへ出力する</td></tr>
+  <tr><td><code>-S -o program</code></td><td>LLVM IR <code>program.ll</code> を出力する（<code>-o program.ll</code> のように <code>.ll</code> で終わる名前はそのまま使う）</td></tr>
+  <tr><td><code>--submit -S</code></td><td>提出用に小さくした LLVM IR を出力する（<a href="#submit">提出とバックエンド</a>）。<code>--submit</code> は <code>-o</code> / <code>-S</code> の既定だが、<code>.ll</code> を小さくするのは明示して指定したときだけ</td></tr>
+  <tr><td><code>--backend=asm</code></td><td>x86-64 アセンブリを直接出すバックエンドを使う（<code>--backend asm</code> とも書ける。既定は <code>--backend=llvm</code>）。<code>-S</code> の出力は <code>.s</code> になる</td></tr>
+  <tr><td><code>--complexity</code></td><td>プログラム全体の<a href="#complexity">計算量と AtCoder 向けの目安</a>を表示する。<code>-o</code> の指定も受け付ける</td></tr>
+  <tr><td><code>--timeout 秒数</code></td><td>実行モードの制限時間（既定 5 秒、0 は無制限）</td></tr>
+  <tr><td><code>-h</code> / <code>--help</code></td><td>コマンドラインの指定の一覧を表示する</td></tr>
+</table>
+<details class="detail-box">
+<summary>細則: 時間切れと異常終了・指定の組み合わせ・キャッシュ</summary>
+<ul>
+  <li>制限時間は実行開始から既定5秒です。<code>--timeout 秒数</code> には小数も指定でき、0 は無制限です。</li>
+  <li>時間切れでは実行を停止し、標準エラー出力に <code>タイムアウト（5 秒）</code> と <code>main.sp:12 で止まっていました</code> のような最後の実行位置を表示して、終了コード124を返します。Ctrl-C で中断した場合のシェルの終了ステータスは130です。</li>
+  <li>0除算（または商が int の範囲を超える除算）とスタックあふれで異常終了した場合も、原因の候補と実行位置を標準エラー出力に表示します。終了コードはそれぞれ136と139です。</li>
+  <li>実行モードでは debug が常に有効で、<code>--debug</code> も明示できます。実行モードで <code>--submit</code> を指定するとエラーになります。<code>--timeout</code> と <code>--</code> は実行モード専用です。</li>
+  <li><code>--complexity</code> は <code>-S</code> と併用できません。コンパイルエラーは従来の診断を表示して終了します。</li>
+  <li>実行ファイルは <code>$XDG_CACHE_HOME/spell/</code>（<code>XDG_CACHE_HOME</code> が未設定か絶対パスでないときは <code>~/.cache/spell/</code>）に保存され、最後に使った時刻が新しい64件まで残ります。</li>
+</ul>
+</details>
+
+<h2 id="submit">提出とバックエンド</h2>
+<p>AtCoder へは、<code>--submit -S</code> で出力した <code>main.ll</code> を言語「LLVM IR (Clang 21.1.0)」で提出します。ランタイムはこの 1 ファイルに含まれます。</p>
+<pre class="plain">spell --submit -S main.sp   # main.ll を提出する</pre>
+<details class="detail-box">
+<summary>細則: 提出用 IR の中身と大きさ</summary>
+<ul>
+  <li><code>--submit -S</code> は IR を <code>clang -Oz</code> に通し（ループ展開とベクトル化はジャッジに任せます）、命令や未使用コードを減らします。さらにメタデータを除き、識別子を短くするか省きます。字下げや区切りの空白、関数間の空行は保ちます（出力のときにも <code>clang</code> が必要です）。</li>
+  <li>ジャッジが改めて <code>-O2 -march=native</code> でコンパイルするので実行速度はほぼ同じですが、数 % 遅くなるプログラムもあります。</li>
+  <li>先頭には元の spell のソースがコメントで残ります。</li>
+  <li>実行時間がぎりぎりのときや、<code>clang -Oz</code> に通す前の IR を読みたいときは <code>-S</code> で出力してください（この出力もそのまま提出できます）。</li>
+</ul>
+</details>
+
+<h3 id="asm">アセンブリで提出する</h3>
+<p>
+  <code>--backend=asm</code> は x86-64 アセンブリを直接出すバックエンドです。リンクには <code>cc</code>（GCC）を使い、
+  <code>clang</code> は要りません。「Assembly x64 (NASM)」で提出する場合は、付属の <code>nasm2gas.py</code> で変換します。
+</p>
+<pre class="plain">spell --backend=asm -S main.sp
+nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
+
+<h3 id="toolchain">コンパイルに必要なもの</h3>
+<p>
+  spell は LLVM IR を生成し、Clang でネイティブコードにします。コンパイルには <code>clang</code> と <code>ld.lld</code> が <code>PATH</code> に必要です（Clang 21 で確認）。
+</p>
+<details class="detail-box">
+<summary>細則: 最適化の指定・ビルド・仮想メモリ・バックエンドの差</summary>
+<ul>
+  <li>提出モードは <code>-O2 -march=native</code>、debug モード（実行モードを含む）は <code>-O1</code> でコンパイルします。</li>
+  <li><code>nix build</code> で作ったパッケージには <code>clang</code> と <code>ld.lld</code> の両方が同梱されます。ソースから <code>make</code> する場合は、<code>clang</code> が <code>PATH</code> にある状態でビルドしてください（ランタイム <code>runtime.ll</code> を作るためです）。</li>
+  <li>LLVM の初回コンパイルは <code>clang</code> を起動するため、仮想メモリを 512 MB 以下に制限（<code>ulimit -v</code>）すると失敗することがあります。</li>
+  <li>大きいプログラムは、初回のコンパイルに数秒かかることがあります。2 回目以降の実行モードはキャッシュを使います。</li>
+  <li>提出モードで未定義とされる操作の現れ方はバックエンドによって異なります。例えば、asm では異常終了する 0 除算が、LLVM では停止せずに進むことがあります。</li>
+</ul>
+</details>
+
+<h2 id="modes">debug モードと submit モード</h2>
+<p>
+  生成時の debug と submit はフラグで選べます。同時指定はエラーです。明示的なファイル出力では submit が既定で、実行モードは常に debug です。
+</p>
+<table>
+  <tr><th>フラグ</th><th>内容</th></tr>
+  <tr><td><code>--submit</code></td><td>提出用。<code>debug()</code> の文は引数の評価ごと消えます</td></tr>
+  <tr><td><code>--debug</code></td><td>手元での確認用。実行時エラーにソースの位置が付き、<code>debug()</code> が生成されます</td></tr>
+</table>
+<p class="danger">整数のオーバーフロー、0 除算、<code>assert</code> の失敗などは、提出モードでは検査を省きます。踏むと何が起きるかは<a href="reference.html#s15">リファレンスの「約束事と不定な振る舞い」</a>にまとめています。</p>
+<details class="detail-box">
+<summary>細則: 実行時エラーの位置の表示・<code>debug()</code> の型検査</summary>
+<ul>
+  <li>debug モードでは、添え字の範囲外と inf の未定義演算の実行時エラーに、発生した場所が「<code>エラー: 添え字が範囲外です（main.sp: 42行目）</code>」のように付きます。</li>
+  <li>チェックが標準ライブラリ内にある場合は、<code>（std/core.sp: 55行目）</code> のように実体のファイル名と行が付き、次の行に <code>呼び出し元: main.sp: 3行目</code> が出ます（文字列の添え字、空の配列の <code>min</code> / <code>max</code> / <code>pop</code> など）。</li>
+  <li>submit モードでは、添え字の範囲外などの実行時エラーも位置なしで停止します。</li>
+  <li>debug モードでは空の Heap や Deque の参照・取り出しも実行時エラーになります。</li>
+  <li><code>debug()</code> の型検査（引数の個数・型・表示できる値かどうか）は両モードで行われるため、型エラーは submit モードでもコンパイルエラーになります。同名の関数やクラスを利用者が定義している場合は、<code>print</code> などと同じくそちらが優先されます。</li>
+</ul>
+</details>
+
+<h2 id="complexity">計算量の見積もりと AtCoder の目安</h2>
+<p>
+  <code>spell --complexity main.sp</code> は、プログラム全体の時間計算量を1行目に <code>O(...)</code> で表示し、
+  時間とメモリが AtCoder の制限に収まりそうかを静的に判定します。
+</p>
+<pre class="plain">spell --complexity main.sp</pre>
+<table>
+  <tr><th>目安</th><th>判定</th></tr>
+  <tr><td><strong>時間 2 sec</strong></td><td>単純操作換算で判定します。2e8 回以内は「収まりそう」、2e8 回超から 1e9 回までは要計測、1e9 回超は警告を表示します。実行環境、入出力待ち、入力バイトの処理時間、入力制約のデバッグ検査は数値判定の対象外です</td></tr>
+  <tr><td><strong>メモリ 1024 MiB</strong></td><td>配列や <code>Dict</code> のヘッダ、要素、推定できるディープコピーを含む累積確保量で判定します。繰り返し確保する領域も合算するため、警告が出た場合はピーク使用量を確認してください。スタックや入出力バッファは集計対象外です</td></tr>
+</table>
+<p class="tip">入力に <code>where(all(0 &lt;= v &lt;= 1000000 for v in a))</code> のような上限を書くと、時間とメモリの判定に使われます。値が分からない場合は「未推定」と表示します。</p>
+
+<details class="detail-box">
+<summary>細則: 表示のされ方（エディタ・仮定）</summary>
+<ul>
+  <li>時間とメモリはいずれも静的な目安です。既定では全体の要約のみを表示し、未推定がある場合のみその理由を続けて出します。</li>
+  <li>値が分からない場合は「未推定」と表示し、既知部分だけで目安を超える場合も警告します。</li>
+  <li>推定は <code>--complexity</code> とエディタで参照するもので、通常の実行は変わりません。</li>
+  <li>エディターでは、codeLens と関数のホバーに要約を表示します。未推定のときは行番号と理由に続けて「それ以外」の費用を示します。</li>
+  <li>仮定を置いた場合、要約の末尾に「（仮定あり）」が付きます。仮定の内容は <code>--complexity</code> と codeLens の実行結果で確認できます。</li>
+</ul>
+</details>
+
+<details class="detail-box">
+<summary>細則: サイズ変数・数える操作・配列の長さ</summary>
+<ul>
+  <li>トップレベルの初期化と <code>main</code> から実行される処理をまとめて数えます。</li>
+  <li>入力を直接受け取った変数名（衝突や添字代入では <code>in@1</code> など）がサイズ変数になり、<code>B(stdin)</code> は標準入力全体のバイト数です。</li>
+  <li>整数入力の <code>where</code> / <code>::</code> による上限（<code>&gt;&gt;n a[n] where(...)</code> のように後ろに書いた制約も含みます）や定数を使って、ループ、配列の生成・連結・複製、<code>unique</code>、<code>sort</code> / <code>sorted</code>、固定サイズ要素の <code>cumsum</code>、<code>sum(f)</code>（要素数 × <code>f</code> の費用）、<code>Dict</code> の挿入・参照（期待償却 O(1)）を見積もります。</li>
+  <li><code>[int]</code> の <code>sort</code> / <code>sorted</code> は基数ソートになるため要素数に比例する時間と数えます（<code>--backend=asm</code> を併せて指定すると比較ソートの O(n log n)）。</li>
+  <li><code>Dict</code>、<code>Set</code>、<code>unique</code> などでハッシュの分散を仮定する場合は「期待」と表示します。配列や <code>Deque</code> への追記などは、操作列全体の上限を数えて「最悪」と表示します。</li>
+  <li>配列の長さは追記や作り直しを通して追い、2 次元配列は行の合計長も持ちます。隣接リストやバケットの全要素をたどる二重ループは、頂点数と辺数の和のような線形の見積もりになります。ループ内で配列を差し替えても長さが伸びないと確認できる場合（DP 配列の使い回しなど）は、その長さをループの後まで使います。長さや回数を上から抑えられない形は未推定になります。</li>
+</ul>
+</details>
+
+<details class="detail-box">
+<summary>細則: 容器の費用と、値の大きさの記号</summary>
+<p>標準の容器は次の費用で数えます。</p>
+<ul>
+  <li><code>Deque</code> の追加は償却 O(1)、取り出しと添字は O(1)、<code>Dict</code> / <code>Set</code> の追加・参照・削除は期待償却 O(1) です。</li>
+  <li><code>Heap</code> の追加と取り出し、<code>OrderedSet</code> / <code>OrderedMap</code> の追加・削除・参照は O(log n) です。</li>
+  <li><code>OrderedSet</code> / <code>OrderedMap</code> の <code>kth</code> / <code>lower_bound</code> / <code>upper_bound</code> は <code>n / 256</code> です（ブロックの列を順にたどります）。</li>
+  <li><code>a.sum(l..r)</code> は、ループ内で配列を書き換えないと分かれば、累積和の構築を全体で一度だけ数えます。</li>
+</ul>
+<p>値の大きさは <code>min</code> / <code>max</code>、<code>a.max</code> / <code>a.min</code> / <code>a.sum</code>、<code>abs</code>、累乗、シフトを通して追います。次の記号が出ます。</p>
+<ul>
+  <li><code>max(a)</code>: 入力した整数配列 <code>a</code> の要素の絶対値の上限です。<code>where(all(0 &lt;= v &lt;= 1000000 for v in a))</code> で上限を書くと、時間とメモリの判定にも使います。</li>
+  <li><code>2^n</code>: <code>1 &lt;&lt; n</code> や <code>2 ** n</code> です。指数は「変数 ± 定数」の形に限ります（<code>1 &lt;&lt; (2 * n)</code> は未推定です）。</li>
+  <li><code>3^n</code>: <code>for mask in 1 &lt;&lt; n</code> の直下で <code>mask.submasks</code> を回る形の合計です。</li>
+  <li><code>√n</code>: <code>while</code> や C 形式 <code>for</code> で、増加する <code>d</code> を <code>d * d &lt;= n</code> で止める形です。</li>
+</ul>
+</details>
+
+<details class="detail-box">
+<summary>細則: ラムダ・関数を取る操作・範囲</summary>
+<p>ラムダや関数名を取る操作は、本体の費用に呼び出し回数を掛けます。捕捉した値の大きさも本体へ渡します。</p>
+<ul>
+  <li><code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>find_if</code>・<code>scan</code>・<code>min_by</code>・<code>max_by</code>・<code>sum(f)</code> は要素数回、<code>sort_by</code>・<code>sorted_by</code>・<code>sort_with</code>・<code>sorted_with</code> はソートの回数を掛けます。</li>
+  <li><code>first_true</code> / <code>last_true</code> は範囲の長さの対数回です。</li>
+  <li><code>for p in perms(n)</code> / <code>for p in a.perms</code> は長さの階乗回（<code>n!</code>）、<code>next_perm</code> / <code>prev_perm</code> は 1 回 O(n) です。<code>while a.next_perm()</code> の回数は見積もりません（未推定）。要素がスカラーでない配列の順列は未推定です。</li>
+  <li><code>digits</code> / <code>to_base</code> は値の桁数（O(log x)、値の上限が分からなければ 64 桁以下）、<code>from_digits</code> / <code>from_base</code> は長さに比例します。</li>
+  <li><code>a.compress</code> と <code>Compress(a)</code> は <code>sorted</code> と同じ整列の費用です。<code>Compress</code> の <code>id</code> / <code>has</code> / <code>lower_bound</code> / <code>upper_bound</code> は O(log M)、<code>val</code> / <code>cc[i]</code> / <code>len</code> は O(1)、<code>map(xs)</code> は O(|xs| log M) です。<code>str</code> など比較が O(1) でない要素は、<code>sorted</code> と同じく未推定です。</li>
+  <li><code>SegTree</code> / <code>LazySegTree</code> は構築時に渡した結合・作用・合成の費用を、<code>set</code>・<code>prod</code>・<code>apply</code> などの O(log n) 回に掛けます。<code>SegTree</code> の <code>t[i]</code> は <code>get</code> と同じ O(1)、<code>t[i] = x</code> は <code>set</code> と同じです。結合などの本体が大域の配列の大きさに依存する場合は未推定です。</li>
+  <li><code>SegTreeBeats</code> の構築は O(n)、<code>chmin</code> / <code>chmax</code> は操作列全体で均した O(log<sup>2</sup> n)、<code>add</code>・<code>assign</code>・<code>sum</code>・<code>min</code>・<code>max</code> と <code>t[i]</code> の読み書きは O(log n)、<code>all_sum</code> / <code>all_min</code> / <code>all_max</code> は O(1) です。</li>
+  <li>変数に入れた関数を渡した場合と、渡した関数が大域や <code>rw</code> の値を書き換える場合は未推定です。</li>
+</ul>
+<p>
+  範囲 <code>lo..hi</code>（<code>..=</code>・<code>.rev</code>・<code>.step</code> を含む）の回数は、下端が 0 以上と分かれば上端、
+  0 以下と分かれば両端の絶対値の和で数えます。直接 <code>for j in lo..hi</code> や <code>for j in lo..=hi</code>
+  を回すとき、下端の符号が不明でも上端の上界が分かれば「仮定: 範囲の下端が 0 以上」を付けて推定します。
+  <code>where</code> で下限を証明できると、仮定なしで数えます。
+</p>
+<p>
+  <code>r.to_array</code> と <code>iota</code> は、範囲と同じ回数の費用と、その長さの配列を数えます。<code>iota(l, r)</code> の下端も上の規則に従い、
+  下端の符号が分からないときは、直接の <code>for</code> と違って仮定を置かず未推定にします（<code>l..r</code> を値にしてから回す場合と同じです）。
+</p>
+</details>
+
+<details class="detail-box">
+<summary>細則: while・グラフ探索・<code>#[memo]</code></summary>
+<p>
+  <code>while</code> では、決まった幅で進むカウンタ、<code>x /= 2</code> のような整数除算で縮む値、毎周両端のどちらかを中点に更新する二分探索、
+  取り出すだけの <code>Heap</code> や <code>Deque</code> の回数を見積もります。
+  尺取り法では、端が外側のループ全体で後戻りしなければ、内側の反復を合計します。
+  <code>for i in 1..=n</code> の中で <code>(i..=n).step(i)</code> をたどる形は調和級数で数えます。
+</p>
+<p>
+  グラフ探索では、取り出した頂点の隣接リスト <code>g[v]</code> を走査し、頂点や辺の処理回数を証明できる形を見積もります。
+  <code>V</code> は頂点数、<code>E</code> は隣接リストの合計要素数です。
+</p>
+<ul>
+  <li>BFS は <code>Deque</code> と <code>vis[to]</code> または <code>dist[to] == -1</code> を使い、未訪問の頂点に印を付けて追加する形で O(V + E) です。</li>
+  <li>トポロジカルソートは入次数を 1 減らし、0 になった頂点だけ追加する形で O(V + E) です。</li>
+  <li>再帰 DFS は大域の訪問済み配列を使い、入口で訪問済みなら戻るか、未訪問の隣接頂点だけを再帰呼び出しする形で O(V + E) です。</li>
+  <li>Dijkstra は距離順の <code>Heap</code> から古い要素を飛ばし、距離を厳密に改善したときだけ追加する形で O((V + E) * log(V + E)) です。「仮定: 辺の重みが 0 以上」を表示します。</li>
+</ul>
+<p>
+  <code>#[memo]</code> は整数引数の取り得る状態数と、1 状態あたりの本体の費用を掛けます。たとえば <code>fib(n)</code> は O(n)、
+  整数引数 2 個の DP は定数時間で遷移できるなら O(n * W) です。キャッシュ操作を含むため「期待」と表示します。
+  引数が停止境界へ単調に進むことと、その境界の大きさを証明できる場合が対象です。
+  等号で停止する形では、初期値が境界の手前にあることと、1 ずつ進むことも確認します。
+</p>
+</details>
+
+<details class="detail-box">
+<summary>細則: 文字列と配列の <code>+=</code></summary>
+<p>
+  文字列は長さ（バイト数）をサイズ変数として扱います。連結は両辺の長さの和、<code>in</code> / <code>find</code> は両辺の長さの和
+  （glibc の <code>memmem</code> は最悪でも線形）、比較は短い側の長さです。回数の分かるループ内の
+  <code>s += t</code> は、ループ後の長さを上限に毎回コピーするとして二乗の時間・累積確保量を見積もり、
+  <code>蓄積:</code> の行で知らせます。<code>[str]</code> への追加と <code>"".join(parts)</code> は線形です。
+  <code>s += s</code> のように増分が蓄積中の値に依存する場合は未推定です。
+</p>
+<p>
+  配列の <code>a += b</code> が末尾への追記になる場合は、<code>b</code> の長さ（要素が配列などの値ならその深いコピー）を
+  償却の費用として数えます。<code>a += a</code> のように足す量が蓄積中の長さに依存するループは未推定です。
+</p>
+</details>
+
+</main>
+</div>
+
+<footer>
+  <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
+  <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
+</footer>
+
+</div>
+</body>
+</html>

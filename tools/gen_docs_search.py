@@ -204,7 +204,8 @@ def build(check=False):
             records[0].append(" ".join(keywords))
         entries.extend(records)
     for path in sorted(DOCS.rglob("*.md")):
-        entries.extend(markdown_entries(path))
+        if path != DOCS / "language-design.md":
+            entries.extend(markdown_entries(path))
     index = ",\n".join(json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
                       for entry in entries)
     update(DOCS / "search-index.json", "[\n" + index + "\n]\n")

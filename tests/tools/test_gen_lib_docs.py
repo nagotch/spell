@@ -16,7 +16,7 @@ example = {"title": "t", "code": "print(1)", "stdout": "1\n"}
 methods = ("methods", [("f()", "説明", "f")])
 fine = ("fine", "細則: 端の条件", [("p", "中身"), methods, ("example", example)])
 rendered = gen.render_block(fine)
-assert rendered.startswith('<details class="fine">\n<summary>細則: 端の条件</summary>\n<p>中身</p>\n')
+assert rendered.startswith('<details class="detail-box">\n<summary>細則: 端の条件</summary>\n<p>中身</p>\n')
 assert rendered.endswith("</figure>\n</details>")
 assert '<table class="methods">' in rendered and '<tr id="m-f">' in rendered
 

@@ -20,6 +20,7 @@
     <a href="../index.html">概要</a>
     <a href="../guide.html">言語ツアー</a>
     <a href="../reference.html">リファレンス</a>
+    <a href="../cli.html">実行と提出</a>
     <a href="../grammar.html">文法書</a>
     <a href="index.html" class="here">ライブラリ</a>
     <a href="../sugar.html">糖衣集</a>
@@ -73,6 +74,7 @@
   <details class="side-group">
     <summary class="side-h">数学と探索</summary>
     <ul class="side-list">
+    <li><a href="perms.html">perms</a></li>
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
@@ -147,6 +149,7 @@
     <li><a href="../index.html">概要</a></li>
     <li><a href="../guide.html">言語ツアー</a></li>
     <li><a href="../reference.html">リファレンス</a></li>
+    <li><a href="../cli.html">実行と提出</a></li>
     <li><a href="../grammar.html">文法書</a></li>
     <li><a href="../sugar.html">糖衣集</a></li>
     <li><a href="../method-chain.html">チェーン集</a></li>
@@ -178,6 +181,8 @@
   <tr><td>余りをとる・分数で計算する</td><td><a href="mint99.html"><code>mint99</code></a> <a href="mint17.html"><code>mint17</code></a> <a href="modint.html"><code>ModInt</code></a> <a href="frac.html"><code>frac</code></a></td></tr>
   <tr><td>整数の計算と bit 操作</td><td><a href="int.html"><code>int</code></a> <a href="gcd.html"><code>gcd</code></a> <a href="ceil_div.html"><code>ceil_div</code></a> <a href="abs.html"><code>abs</code></a></td></tr>
   <tr><td>繰り返しと連番</td><td><a href="range.html"><code>Range</code></a> <a href="iota.html"><code>iota</code></a></td></tr>
+  <tr><td>順列を全探索する</td><td><a href="perms.html"><code>perms</code></a> <a href="array.html#m-next_perm"><code>next_perm</code></a> <a href="array.html#m-prev_perm"><code>prev_perm</code></a></td></tr>
+  <tr><td>進数を変換する</td><td><a href="int.html#search-進数変換"><code>digits / to_base</code></a> <a href="array.html#m-from_digits"><code>from_digits</code></a> <a href="str.html#m-from_base"><code>from_base</code></a></td></tr>
   <tr><td>ファイルと引数</td><td><a href="args.html"><code>args</code></a> <a href="read_file.html"><code>read_file</code></a> <a href="write_file.html"><code>write_file</code></a></td></tr>
 </table>
 <h2 id="search-基本の型">基本の型</h2>
@@ -291,6 +296,10 @@
 </div>
 <h2 id="search-数学と探索">数学と探索</h2>
 <div class="toc lib-toc">
+  <a href="perms.html">
+    <span class="tt">perms</span>
+    <span class="td">順列を辞書順にすべて辿る</span>
+  </a>
   <a href="gcd.html">
     <span class="tt">gcd / lcm</span>
     <span class="td">最大公約数と最小公倍数</span>

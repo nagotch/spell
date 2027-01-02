@@ -281,13 +281,13 @@ code {
 /* ---------- コードと出力 ---------- */
 
 figure.code, figure.out {
-  margin: 28px 0;
+  margin: 18px 0;
   border: 1px solid var(--rule);
   background: var(--code-bg);
 }
 
 figure.code figcaption, figure.out figcaption {
-  padding: 6px 14px;
+  padding: 3px 14px;
   border-bottom: 1px solid var(--rule);
   font-family: "IBM Plex Mono", monospace;
   font-size: 11.5px;
@@ -302,9 +302,12 @@ figure.out {
 
 figure.out figcaption { color: var(--accent); }
 
+/* コードと直後の出力は一組なので詰めて並べる */
+figure.code + figure.out, figure.out + figure.out { margin-top: -14px; }
+
 figure.code pre, figure.out pre {
   margin: 0;
-  padding: 16px 18px;
+  padding: 12px 18px;
   overflow-x: auto;
   font-family: "IBM Plex Mono", "Menlo", monospace;
   font-size: 14.5px;
@@ -404,14 +407,14 @@ table.methods td:first-child { width: 42%; }
 
 .tip > :last-child, .warn > :last-child, .danger > :last-child { margin-bottom: 0; }
 
-details.fine {
+details.detail-box {
   margin: 0 0 18px;
   padding: 0 14px;
   border: 1px solid var(--rule);
   font-size: 15.5px;
 }
 
-details.fine > summary {
+details.detail-box > summary {
   padding: 7px 0;
   color: var(--ink-2);
   font-size: 14px;
@@ -419,9 +422,27 @@ details.fine > summary {
   cursor: pointer;
 }
 
-details.fine[open] > summary {
+details.detail-box[open] > summary {
   margin-bottom: 14px;
   border-bottom: 1px solid var(--rule);
+}
+
+details.detail-box > ul { margin-bottom: 14px; }
+
+/* 別の置き場（ライブラリ・別ページ）への案内 */
+.see {
+  margin: 0 0 18px;
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+
+/* 早見表は分類ごとの表を詰めて並べ、書き方の欄の位置をそろえる */
+table.quick { margin: 14px 0 20px; }
+table.quick td { padding-top: 5px; padding-bottom: 5px; }
+table.quick td:first-child { width: 42%; }
+
+@media (max-width: 640px) {
+  table.quick td:first-child { width: 100%; }
 }
 
 /* ---------- 目次（表紙） ---------- */
