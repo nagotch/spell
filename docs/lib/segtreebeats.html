@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../search.js"></script>
+<script defer src="../site.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -144,7 +145,7 @@
 <p>区間は半開区間で、<code>t.chmin(l, r, x)</code> と <code>t.chmin(l..r, x)</code> のどちらでも書けます（<code>l..=r</code> と範囲を入れた変数も渡せます）。範囲は端だけを見るので、<code>.rev</code> や <code>.step(k)</code> を付けた範囲も端の間のすべての要素を指します（配列の <code>sum(l..r)</code> と同じです）。</p>
 <p>通常の <code>class</code>（参照クラス）です。<code>get</code> / <code>t[i]</code> / <code>len</code> / <code>all_*</code> は 無印の引数から読めますが、<code>sum</code> / <code>min</code> / <code>max</code> は遅延を子へ押し下げるため、引数経由で呼ぶには更新と同じく <code>rw</code> が必要です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>SegTreeBeats(n: int)</code></td><td>長さ <code>n</code>、全要素 <code>0</code> で構築する。<code>n</code> が 0 以下なら長さ 0。O(n)</td></tr>
   <tr id="m-init_array"><td><code>SegTreeBeats(a: [int])</code></td><td>配列 <code>a</code> の内容で構築する。O(n)</td></tr>
