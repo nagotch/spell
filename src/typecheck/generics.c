@@ -586,6 +586,8 @@ Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count) {
         fn_index_add(lf);
         lf = next;
     }
+    // 残すと、次のクラスの実体化が同じラムダを関数列へ繋ぎ直して循環する
+    cloned_lambdas = NULL;
     FuncInst* fi = calloc(1, sizeof(FuncInst));
     fi->tmpl = tmpl;
     fi->targ_count = targ_count;
