@@ -59,6 +59,7 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html" class="here">Range</a></li>
+    <li><a href="iota.html">iota</a></li>
     <li><a href="dir4.html">DIR4 / DIR8</a></li>
   </ul>
   <p class="side-h">数学と探索</p>
@@ -146,6 +147,7 @@
   <tr id="m-incl"><td><code>incl</code></td><td>終端を含むなら 1、含まないなら 0（フィールド）</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）</td></tr>
   <tr id="m-step"><td><code>step(k)</code></td><td>正の整数 <code>k</code> おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー（<code>エラー: Range.step の幅は正の整数でなければなりません</code>。debug では標準ライブラリ内の位置と呼び出し元が付く）</td></tr>
+  <tr id="m-to_array"><td><code>to_array -&gt; [int]</code></td><td>範囲の整数を <code>for</code> で回る順に並べた新しい配列を返す。空の範囲は空配列。<code>.rev</code> と <code>.step(k)</code> にも従う。要素数を先に求めて 1 回で確保する。プロパティ（<code>(0..n).to_array</code> と書く）</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
@@ -188,6 +190,26 @@ for i in r.rev:
 2
 3</pre>
 </figure>
+<figure class="code">
+  <figcaption>例 — 配列にする</figcaption>
+<pre>&lt;&lt; (0..5).to_array
+&lt;&lt; (1..=5).rev.to_array
+&lt;&lt; (0..10).step(3).to_array
+&lt;&lt; (-3..2).to_array
+l = 5
+r = 2
+&lt;&lt; (l..r).to_array.len
+&lt;&lt; (0..5).to_array.sorted_by(i =&gt; i % 2)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 1 2 3 4
+5 4 3 2 1
+0 3 6 9
+-3 -2 -1 0 1
+0
+0 2 4 1 3</pre>
+</figure>
 <h2 id="search-rangeiter-範囲の反復子">RangeIter — 範囲の反復子</h2>
 <p><code>Range.__iter__()</code> と <code>int.__iter__()</code> が返す反復子です。直接作るものではありません。昇順範囲・<code>.rev</code>・<code>.step(k)</code> を扱い、境界での桁あふれを避けつつ終了を管理します。</p>
 <h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
@@ -198,6 +220,7 @@ for i in r.rev:
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
+  <li><a href="iota.html">iota</a> — 連番の整数を並べた [int] を作る</li>
   <li><a href="first_true.html">first_true / last_true</a> — 整数の範囲上の二分探索。述語が真になる最小・最大の整数を返す</li>
 </ul>
 </main>

@@ -1591,6 +1591,8 @@ PAGES = [
             ("rev", "向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）", "rev"),
             ("step(k)", "正の整数 <code>k</code> おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー"
              "（<code>エラー: Range.step の幅は正の整数でなければなりません</code>。debug では標準ライブラリ内の位置と呼び出し元が付く）", "step"),
+            ("to_array -> [int]", "範囲の整数を <code>for</code> で回る順に並べた新しい配列を返す。空の範囲は空配列。<code>.rev</code> と "
+             "<code>.step(k)</code> にも従う。要素数を先に求めて 1 回で確保する。プロパティ（<code>(0..n).to_array</code> と書く）", "to_array"),
         ]),
         ("h2", "注意"),
         ("ul", [
@@ -1608,6 +1610,11 @@ PAGES = [
             "code": "for i in 1..=3:\n    << i",
             "stdout": "1\n2\n3\n",
         }),
+        ("example", {
+            "title": "配列にする",
+            "code": "<< (0..5).to_array\n<< (1..=5).rev.to_array\n<< (0..10).step(3).to_array\n<< (-3..2).to_array\nl = 5\nr = 2\n<< (l..r).to_array.len\n<< (0..5).to_array.sorted_by(i => i % 2)",
+            "stdout": "0 1 2 3 4\n5 4 3 2 1\n0 3 6 9\n-3 -2 -1 0 1\n0\n0 2 4 1 3\n",
+        }),
         ("h2", "RangeIter — 範囲の反復子"),
         ("p", "<code>Range.__iter__()</code> と <code>int.__iter__()</code> が返す反復子です。直接作るものではありません。"
               "昇順範囲・<code>.rev</code>・<code>.step(k)</code> を扱い、境界での桁あふれを避けつつ終了を管理します。"),
@@ -1616,7 +1623,38 @@ PAGES = [
         ("@ 系の繰り返し（糖衣集 §03）", "../sugar.html#sugar-repeat"),
         (".rev（糖衣集 §04）", "../sugar.html#sugar-rev"),
     ],
-    "related": ["int", "first_true"],
+    "related": ["int", "iota", "first_true"],
+},
+
+# ---------------------------------------------------------------- iota
+{
+    "slug": "iota",
+    "name": "iota",
+    "kind": "関数",
+    "group": "座標と範囲",
+    "summary": "連番の整数を並べた [int] を作る",
+    "keywords": ["連番", "添字", "順列", "iota", "range", "list"],
+    "signature": "def iota(n: int) -> [int]\ndef iota(l: int, r: int) -> [int]",
+    "intro": [
+        "<code>iota(n)</code> は <code>[0, 1, ..., n - 1]</code>、<code>iota(l, r)</code> は "
+        "<code>[l, l + 1, ..., r - 1]</code> を新しい配列で返します。<code>n &lt;= 0</code>、<code>l &gt;= r</code> なら空配列です。",
+        "要素数を先に求めて 1 回で確保します。降順や飛び飛びの連番は <code>(0..n).rev.to_array</code>、"
+        "<code>(0..n).step(k).to_array</code> のように <a href=\"range.html#m-to_array\">Range の to_array</a> を使います。"
+        "配列が要らず回すだけなら <code>for i in n:</code> / <code>for i in l..r:</code> にします。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "連番を作る",
+            "code": "<< iota(5)\n<< iota(2, 6)\n<< iota(-3, 2)\n<< iota(0).len\n<< iota(5, 2).len",
+            "stdout": "0 1 2 3 4\n2 3 4 5\n-3 -2 -1 0 1\n0\n0\n",
+        }),
+        ("example", {
+            "title": "添字を値の順に並べる",
+            "code": "a = [30, 10, 20]\nfor i in iota(a.len).sorted_by(i => a[i]):\n    << i a[i]",
+            "stdout": "1 10\n2 20\n0 30\n",
+        }),
+    ],
+    "related": ["range", "array"],
 },
 
 # ---------------------------------------------------------------- FileData

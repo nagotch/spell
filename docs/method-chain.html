@@ -253,6 +253,31 @@ print([a[i] for i in (0..a.len).step(2)])</pre>
 10 30 50</pre>
 </figure>
 
+<h3 id="chain-sequence">連番の配列を作る</h3>
+<p>
+  連番の配列は内包表記で書かずに <code>iota(n)</code> / <code>iota(l, r)</code> か、範囲の <code>to_array</code> で作ります。要素数を先に求めて 1 回で確保するので、
+  <code>[i for i in n]</code> より速く、メモリも少なく済みます。<code>.rev</code> や <code>.step(k)</code> を付けた範囲もそのまま配列にでき、続けて配列のメソッドを書けます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>n = 6
+print(iota(n))
+print(iota(1, n + 1).map(_ * _))
+print((0..n).rev.to_array)
+print((0..n).step(2).to_array)
+print((1..=n).to_array.sorted_by(x =&gt; (x % 3, x)))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 1 2 3 4 5
+1 4 9 16 25 36
+5 4 3 2 1 0
+0 2 4
+3 6 1 4 2 5</pre>
+</figure>
+
 <h3 id="chain-comprehension">内包表記と組み合わせる</h3>
 <p>
   添字を使う変換や、複数の条件は内包表記で書き、結果にメソッドを続けます。添字は <code>.enum</code> で受け取ります。<code>for</code> 節は1つだけです。
@@ -643,7 +668,7 @@ alice carol</pre>
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>a = [40, 10, 30, 20]
-order = [i for i in a.len].sorted_by(a[_])
+order = iota(a.len).sorted_by(a[_])
 print(order)
 rank = [0] * a.len
 for r, i in order.enum:

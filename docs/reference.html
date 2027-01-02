@@ -2105,6 +2105,35 @@ for i in r.rev { print(i) }</pre>
 1</pre>
 </figure>
 
+<h3 id="search-連番の配列-to_array-iota">連番の配列 <code>to_array</code> / <code>iota</code></h3>
+<p>
+  範囲の整数を配列にするには <code>r.to_array</code>、<code>0</code> から数える連番や <code>[l, r)</code> の連番は <code>iota(n)</code> / <code>iota(l, r)</code> が使えます。
+  どれも要素数を先に求めて 1 回で確保します。配列が要らず回すだけなら、<code>for i in n:</code> / <code>for i in l..r:</code> にします。
+</p>
+<ul>
+  <li data-rule="R-RANGE-TO-ARRAY"><code>r.to_array</code> は、<code>for x in r</code> と同じ整数を同じ順に並べた新しい <code>[int]</code> です。<code>..=</code>・<code>.rev</code>・<code>.step(k)</code> に従い、空の範囲は空配列です。</li>
+  <li data-rule="R-IOTA"><code>iota(n)</code> は <code>[0, 1, ..., n - 1]</code>（<code>n &lt;= 0</code> なら空）、<code>iota(l, r)</code> は <code>[l, l + 1, ..., r - 1]</code>（<code>l &gt;= r</code> なら空）を返します。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — to_array / iota</figcaption>
+<pre>print((0..5).to_array)
+print((1..=10).rev.step(3).to_array)
+print(iota(4))
+print(iota(-2, 3))
+a = [30, 10, 20]
+print(iota(a.len).sorted_by(i =&gt; a[i]))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 1 2 3 4
+10 7 4 1
+0 1 2 3
+-2 -1 0 1 2
+1 2 0</pre>
+</figure>
+
 <h3 id="search-二分探索-first_true-last_true">二分探索 <code>first_true</code> / <code>last_true</code></h3>
 <p>
   <code>first_true(range, pred)</code> と <code>last_true(range, pred)</code> は、範囲 <code>l..r</code>（半開区間 [l, r)）または <code>l..=r</code>（閉区間 [l, r]）の上で述語 <code>pred: fn(int) -&gt; bool</code> を二分探索し、真になる最小・最大の整数を返します（<code>Range</code> 型の変数も渡せます）。
@@ -2620,6 +2649,10 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   <code>where</code> で下限を証明できると、仮定なしで数えます。
 </p>
 <p>
+  <code>r.to_array</code> と <code>iota</code> は、範囲と同じ回数の費用と、その長さの配列を数えます。<code>iota(l, r)</code> の下端も上の規則に従い、
+  下端の符号が分からないときは、直接の <code>for</code> と違って仮定を置かず未推定にします（<code>l..r</code> を値にしてから回す場合と同じです）。
+</p>
+<p>
   <code>while</code> では、決まった幅で進むカウンタ、<code>x /= 2</code> のような整数除算で縮む値、毎周両端のどちらかを中点に更新する二分探索、
   取り出すだけの <code>Heap</code> や <code>Deque</code> の回数を見積もります。
   尺取り法では、端が外側のループ全体で後戻りしなければ、内側の反復を合計します。
@@ -3010,7 +3043,7 @@ false 0</pre>
   <tr><td><a href="lib/bool.html"><code>bool</code></a></td><td>真偽値</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/str.html"><code>str</code></a></td><td>文字列</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>pop</code> / <code>sort</code> / <code>sorted</code> / <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>unique</code> / <code>compress</code> / <code>cumsum</code> / <code>scan</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> などのメソッドを持つ）</td><td><a href="#s09">§09</a></td></tr>
-  <tr><td><a href="lib/range.html"><code>Range</code></a></td><td>範囲（<code>a..b</code> / <code>a..=b</code> が作る）</td><td><a href="#s10">§10</a></td></tr>
+  <tr><td><a href="lib/range.html"><code>Range</code></a></td><td>範囲（<code>a..b</code> / <code>a..=b</code> が作る。<code>to_array</code> で <code>[int]</code> にできる）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/range.html"><code>RangeIter</code></a></td><td><code>Range</code> の反復子</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/str.html"><code>StrIter</code></a></td><td><code>str</code> の反復子（1文字ずつの <code>str</code> を返す）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/array.html"><code>ArrayIter&lt;T&gt;</code></a></td><td>配列の反復子</td><td><a href="#s10">§10</a></td></tr>
@@ -3055,6 +3088,8 @@ false 0</pre>
   <tr><td><a href="lib/gcd.html"><code>gcd(a: int, b: int) -&gt; int</code></a></td><td>最大公約数。両方 0 なら 0</td><td><a href="#gcd-lcm">§05</a></td></tr>
   <tr><td><a href="lib/gcd.html"><code>lcm(a: int, b: int) -&gt; int</code></a></td><td>最小公倍数。片方でも 0 なら 0</td><td><a href="#gcd-lcm">§05</a></td></tr>
   <tr><td><a href="lib/ceil_div.html"><code>ceil_div(a: int, b: int) -&gt; int</code></a></td><td>切り上げ除算（商を正の無限大方向に丸める。<code>b</code> は 0 以外）</td><td><a href="#gcd-lcm">§05</a></td></tr>
+  <tr><td><a href="lib/iota.html"><code>iota(n: int) -&gt; [int]</code></a></td><td><code>0</code> から <code>n - 1</code> までの連番の配列（<code>n &lt;= 0</code> なら空）</td><td><a href="#s10">§10</a></td></tr>
+  <tr><td><a href="lib/iota.html"><code>iota(l: int, r: int) -&gt; [int]</code></a></td><td><code>l</code> から <code>r - 1</code> までの連番の配列（<code>l &gt;= r</code> なら空）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/first_true.html"><code>first_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></a></td><td>単調な述語が真になる最小の整数を二分探索（無ければ <code>l..r</code> は <code>r</code>、<code>l..=r</code> は <code>r + 1</code>）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/first_true.html"><code>last_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></a></td><td>単調な述語が真になる最大の整数を二分探索（無ければ <code>l - 1</code>）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/args.html"><code>args() -&gt; [str]</code></a></td><td>コマンドライン引数全体</td><td><a href="#s13">§13</a></td></tr>

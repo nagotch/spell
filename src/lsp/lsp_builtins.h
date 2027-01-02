@@ -233,6 +233,8 @@ static const LspBuiltin lsp_builtins[] = {
     { "Range", "incl", "incl", "終端を含むなら 1、含まないなら 0（フィールド）" },
     { "Range", "rev", "rev", "向きを反転した範囲（プロパティとして `r.rev` と書く）" },
     { "Range", "step", "step(k)", "正の整数 `k` おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー（`エラー: Range.step の幅は正の整数でなければなりません`。debug では標準ライブラリ内の位置と呼び出し元が付く）" },
+    { "Range", "to_array", "to_array -> [int]", "範囲の整数を `for` で回る順に並べた新しい配列を返す。空の範囲は空配列。`.rev` と `.step(k)` にも従う。要素数を先に求めて 1 回で確保する。プロパティ（`(0..n).to_array` と書く）" },
+    { "", "iota", "def iota(n: int) -> [int]\ndef iota(l: int, r: int) -> [int]", "連番の整数を並べた [int] を作る" },
     { "", "FileData", "class FileData { ok: bool, text: str }", "read_file の結果。ok と text を持つ" },
     { "", "print", "print(x, ..., sep=\" \", end=\"\\n\")", "値を文字列化して改行つきで標準出力へ出す" },
     { "", "eprint", "eprint(x)", "print と同じ文字列化で、標準エラー出力へ出す" },

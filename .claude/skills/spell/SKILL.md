@@ -309,7 +309,7 @@ true true 3 2
 1 8
 ```
 
-- 生成: `[0] * n` / `[0; n]`、`[[0] * w for _ in h]` / `[[0] * w] * h`（行は独立）、空は `a: [int] = []`
+- 生成: `[0] * n` / `[0; n]`、連番は `iota(n)` / `iota(l, r)` か `(0..n).rev.to_array`、`[[0] * w for _ in h]` / `[[0] * w] * h`（行は独立）、空は `a: [int] = []`
 - `map` `filter` `count_if` `find_if`（無ければ -1）`any(pred)` `all(pred)` `sorted_by` `sorted_with` `min_by` `max_by` は関数を取る。
   `_ * 2`、`_1 + _2`、`x => ...`、関数名のどれでも渡せる。`scan(f)` は累積
 - `sum` は空配列で 0。空の `min` / `max` は実行時エラー
