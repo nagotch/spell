@@ -30,4 +30,26 @@ gen.PAGES = [page]
 errors = "\n".join(gen.validate_data())
 assert "メソッドアンカーが重複しています: f" in errors, errors
 assert "未知のブロック種別: 'nope'" in errors, errors
+
+# 4つ目の要素は行の中の細則になる。割り算の式は分けず、並べた署名は分ける
+rows = [("a / b", "要約", "div", "続き"), ("min() -> T / max() -> T", "説明", "min")]
+table = gen.method_table(rows)
+assert '要約<details class="row-detail"><summary></summary>続き</details>' in table, table
+assert "<code>a / b</code></td>" in table, table
+assert "<code>min() -&gt; T</code><br><code>max() -&gt; T</code>" in table, table
+
+# 分類は表示だけを分け、名前の一覧から各行へ飛べる。後ろのブロックも検証の対象になる
+grouped = ("methods", rows, [("集約", ["min"], [("example", example)]), ("演算", [("div", "割り算")])])
+rendered = gen.render_block(grouped)
+assert '<a href="#m-div"><code>割り算</code></a>' in rendered, rendered
+assert '<a href="#m-min"><code>min</code></a>' in rendered, rendered
+assert rendered.index('<h3 id="g-集約">') < rendered.index('<tr id="m-min">') < rendered.index('<tr id="m-div">')
+assert list(gen.iter_examples({"sections": [grouped]})) == [example]
+
+# 分類の漏れ・重複・存在しない名前は生成前に検出する
+page["sections"] = [("methods", rows, [("g", ["div", "div", "ghost"])])]
+errors = "\n".join(gen.validate_data())
+for message in ("同じメソッドが2回あります: div", "表に無いメソッドがあります: ghost",
+                "どの分類にも入っていないメソッドがあります: min"):
+    assert message in errors, errors
 print("OK")

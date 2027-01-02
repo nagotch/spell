@@ -83,10 +83,12 @@ def entries():
             if section[0] != "methods":
                 continue
             for row in section[1]:
+                # 4つ目は docs で折りたたむ続きの文。ホバーには1つにつないで出す
+                doc = "。".join(row[1:2] + row[3:4])
                 for name, signature in method_names(row[0]):
                     if name in (owner, strip_generics(page["name"])):
                         name = "__init__"
-                    add(owner, name, signature, plain(row[1]))
+                    add(owner, name, signature, plain(doc))
     return out
 
 

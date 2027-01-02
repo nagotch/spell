@@ -28,10 +28,11 @@
     <a href="https://github.com/nagotch/spell">GitHub</a>
   </nav>
 </header>
-<div class="layout">
+<div class="layout lib-layout">
 <aside class="side">
-  <p class="side-h">基本の型</p>
-  <ul class="side-list">
+  <details class="side-group">
+    <summary class="side-h">基本の型</summary>
+    <ul class="side-list">
     <li><a href="str.html">str</a></li>
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
@@ -41,9 +42,11 @@
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
     <li><a href="option.html">Option&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">コレクション</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group" open>
+    <summary class="side-h">コレクション</summary>
+    <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
@@ -55,32 +58,40 @@
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">座標と範囲</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">座標と範囲</summary>
+    <ul class="side-list">
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
     <li><a href="iota.html">iota</a></li>
     <li><a href="dir4.html">DIR4 / DIR8</a></li>
-  </ul>
-  <p class="side-h">数学と探索</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">数学と探索</summary>
+    <ul class="side-list">
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
-  </ul>
-  <p class="side-h">組み込み</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">組み込み</summary>
+    <ul class="side-list">
     <li><a href="print.html">print</a></li>
     <li><a href="eprint.html">eprint</a></li>
     <li><a href="exit.html">exit</a></li>
     <li><a href="min.html">min</a></li>
     <li><a href="max.html">max</a></li>
     <li><a href="abs.html">abs</a></li>
-  </ul>
-  <p class="side-h">入力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">入力</summary>
+    <ul class="side-list">
     <li><a href="read_int.html">read_int</a></li>
     <li><a href="read_ints.html">read_ints</a></li>
     <li><a href="read_ints2.html">read_ints2</a></li>
@@ -89,26 +100,34 @@
     <li><a href="read_tokens.html">read_tokens</a></li>
     <li><a href="read_line.html">read_line</a></li>
     <li><a href="read_str.html">read_str</a></li>
-  </ul>
-  <p class="side-h">出力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">出力</summary>
+    <ul class="side-list">
     <li><a href="print_int.html">print_int</a></li>
     <li><a href="print_str.html">print_str</a></li>
     <li><a href="print_yn.html">print_yn</a></li>
-  </ul>
-  <p class="side-h">引数とファイル</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">引数とファイル</summary>
+    <ul class="side-list">
     <li><a href="filedata.html">FileData</a></li>
     <li><a href="args.html">args</a></li>
     <li><a href="read_file.html">read_file</a></li>
     <li><a href="write_file.html">write_file</a></li>
-  </ul>
-  <p class="side-h">文字</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">文字</summary>
+    <ul class="side-list">
     <li><a href="chr.html">chr</a></li>
-  </ul>
-  <p class="side-h">初期値ファクトリ</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">初期値ファクトリ</summary>
+    <ul class="side-list">
     <li><a href="zero_mint99.html">zero_mint99</a></li>
     <li><a href="zero_mint17.html">zero_mint17</a></li>
     <li><a href="zero_frac.html">zero_frac</a></li>
@@ -120,9 +139,11 @@
     <li><a href="zero_array.html">zero_array</a></li>
     <li><a href="zero_inf.html">zero_inf</a></li>
     <li><a href="zero_float.html">zero_float</a></li>
-  </ul>
-  <p class="side-h">ドキュメント</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">ドキュメント</summary>
+    <ul class="side-list">
     <li><a href="../index.html">概要</a></li>
     <li><a href="../guide.html">言語ツアー</a></li>
     <li><a href="../reference.html">リファレンス</a></li>
@@ -130,10 +151,11 @@
     <li><a href="../sugar.html">糖衣集</a></li>
     <li><a href="../method-chain.html">チェーン集</a></li>
     <li><a href="../editor.html">エディタ連携</a></li>
-  </ul>
+    </ul>
+  </details>
 </aside>
 <main class="main">
-<p class="eyebrow">ライブラリ — クラス</p>
+<p class="eyebrow"><a href="index.html">ライブラリ</a> — <a href="index.html#search-コレクション">コレクション</a> — クラス</p>
 <h1 class="page" id="search-segtreebeats">SegTreeBeats</h1>
 <p class="lede">区間 chmin / chmax / add / assign と区間の和・最小・最大を扱う int 専用のセグメント木（Segment Tree Beats）</p>
 <figure class="code">
@@ -145,10 +167,22 @@
 <p>区間は半開区間で、<code>t.chmin(l, r, x)</code> と <code>t.chmin(l..r, x)</code> のどちらでも書けます（<code>l..=r</code> と範囲を入れた変数も渡せます）。範囲は端だけを見るので、<code>.rev</code> や <code>.step(k)</code> を付けた範囲も端の間のすべての要素を指します（配列の <code>sum(l..r)</code> と同じです）。</p>
 <p>通常の <code>class</code>（参照クラス）です。<code>get</code> / <code>t[i]</code> / <code>len</code> / <code>all_*</code> は 無印の引数から読めますが、<code>sum</code> / <code>min</code> / <code>max</code> は遅延を子へ押し下げるため、引数経由で呼ぶには更新と同じく <code>rw</code> が必要です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
+<nav class="method-index" aria-label="メソッドの一覧">
+  <p><a class="mi-group" href="#g-作成と長さ">作成と長さ</a> <span><a href="#m-init"><code>SegTreeBeats(n)</code></a> <a href="#m-init_array"><code>SegTreeBeats(a)</code></a> <a href="#m-len"><code>len</code></a></span></p>
+  <p><a class="mi-group" href="#g-区間更新">区間更新</a> <span><a href="#m-chmin"><code>chmin</code></a> <a href="#m-chmin_range"><code>chmin(r)</code></a> <a href="#m-chmax"><code>chmax</code></a> <a href="#m-chmax_range"><code>chmax(r)</code></a> <a href="#m-add"><code>add</code></a> <a href="#m-add_range"><code>add(r)</code></a> <a href="#m-assign"><code>assign</code></a> <a href="#m-assign_range"><code>assign(r)</code></a></span></p>
+  <p><a class="mi-group" href="#g-区間と全体の取得">区間と全体の取得</a> <span><a href="#m-sum"><code>sum</code></a> <a href="#m-sum_range"><code>sum(r)</code></a> <a href="#m-min"><code>min</code></a> <a href="#m-min_range"><code>min(r)</code></a> <a href="#m-max"><code>max</code></a> <a href="#m-max_range"><code>max(r)</code></a> <a href="#m-all_sum"><code>all_sum</code></a> <a href="#m-all_min"><code>all_min</code></a> <a href="#m-all_max"><code>all_max</code></a></span></p>
+  <p><a class="mi-group" href="#g-1-点の読み書き">1 点の読み書き</a> <span><a href="#m-get"><code>get</code></a> <a href="#m-set"><code>set</code></a></span></p>
+</nav>
+<h3 id="g-作成と長さ">作成と長さ</h3>
 <table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>SegTreeBeats(n: int)</code></td><td>長さ <code>n</code>、全要素 <code>0</code> で構築する。<code>n</code> が 0 以下なら長さ 0。O(n)</td></tr>
   <tr id="m-init_array"><td><code>SegTreeBeats(a: [int])</code></td><td>配列 <code>a</code> の内容で構築する。O(n)</td></tr>
+  <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>t.len</code> と書く）</td></tr>
+</table>
+<h3 id="g-区間更新">区間更新</h3>
+<table class="methods">
+  <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-chmin"><td><code>chmin(l: int, r: int, x: int)</code></td><td><code>[l, r)</code> の各要素を <code>min(要素, x)</code> にする。償却 O(log^2 n)</td></tr>
   <tr id="m-chmin_range"><td><code>chmin(r: Range, x: int)</code></td><td>範囲 <code>r</code> の各要素を <code>min(要素, x)</code> にする</td></tr>
   <tr id="m-chmax"><td><code>chmax(l: int, r: int, x: int)</code></td><td><code>[l, r)</code> の各要素を <code>max(要素, x)</code> にする。償却 O(log^2 n)</td></tr>
@@ -157,6 +191,10 @@
   <tr id="m-add_range"><td><code>add(r: Range, x: int)</code></td><td>範囲 <code>r</code> の各要素に <code>x</code> を足す</td></tr>
   <tr id="m-assign"><td><code>assign(l: int, r: int, x: int)</code></td><td><code>[l, r)</code> の各要素を <code>x</code> にする。O(log n)</td></tr>
   <tr id="m-assign_range"><td><code>assign(r: Range, x: int)</code></td><td>範囲 <code>r</code> の各要素を <code>x</code> にする</td></tr>
+</table>
+<h3 id="g-区間と全体の取得">区間と全体の取得</h3>
+<table class="methods">
+  <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-sum"><td><code>sum(l: int, r: int) -&gt; int</code></td><td><code>[l, r)</code> の和。空区間は <code>0</code>。O(log n)</td></tr>
   <tr id="m-sum_range"><td><code>sum(r: Range) -&gt; int</code></td><td>範囲 <code>r</code> の和</td></tr>
   <tr id="m-min"><td><code>min(l: int, r: int) -&gt; int</code></td><td><code>[l, r)</code> の最小値。空区間は <code>INT_MAX</code>。O(log n)</td></tr>
@@ -166,9 +204,12 @@
   <tr id="m-all_sum"><td><code>all_sum() -&gt; int</code></td><td>全要素の和（要素が無ければ 0）。プロパティ（<code>t.all_sum</code> と書ける）。O(1)</td></tr>
   <tr id="m-all_min"><td><code>all_min() -&gt; int</code></td><td>全要素の最小値（要素が無ければ <code>INT_MAX</code>）。プロパティ。O(1)</td></tr>
   <tr id="m-all_max"><td><code>all_max() -&gt; int</code></td><td>全要素の最大値（要素が無ければ <code>INT_MIN</code>）。プロパティ。O(1)</td></tr>
+</table>
+<h3 id="g-1-点の読み書き">1 点の読み書き</h3>
+<table class="methods">
+  <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-get"><td><code>get(i: int) -&gt; int</code></td><td>位置 <code>i</code> の要素を返す。<code>t[i]</code> とも書ける。O(log n)</td></tr>
   <tr id="m-set"><td><code>set(i: int, x: int)</code></td><td>位置 <code>i</code> の要素を <code>x</code> にする。<code>t[i] = x</code> とも書ける（<code>t[i] += x</code> も可）。O(log n)</td></tr>
-  <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>t.len</code> と書く）</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
