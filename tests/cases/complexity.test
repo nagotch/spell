@@ -767,6 +767,48 @@ SP
 "$SPELL" --complexity e.sp > actual
 grep -F '未推定: 二分探索する範囲の大きさが不明' actual
 
+=== complexity-segtree-subscript
+# t[i] は get、t[i] = x は set と同じように推定する
+--- script
+check() {
+    cat > ok.sp
+    "$SPELL" --complexity ok.sp > actual
+    grep -F "O($1) プログラム全体の最悪時間計算量" actual
+    ! grep -F '未推定:' actual
+}
+check 'B(stdin) + n + q' <<'SP'
+>> n q where(1 <= n <= 200000 && 1 <= q <= 200000)
+t = SegTree<int>(n, 0, (x, y) => x + y)
+for i in q:
+    print(t[i % n])
+SP
+check 'B(stdin) + n + q * log(n)' <<'SP'
+>> n q where(1 <= n <= 200000 && 1 <= q <= 200000)
+t = SegTree<int>(n, 0, (x, y) => x + y)
+for i in q:
+    t[i % n] = i
+print(t.all_prod)
+SP
+check 'B(stdin) + n + q * log(n)' <<'SP'
+>> n q where(1 <= n <= 200000 && 1 <= q <= 200000)
+t = SegTree<int>(n, 0, (x, y) => x + y)
+for i in q:
+    t[i % n] += 1
+    chmin(t[i % n], 5)
+    print(t[i % n]++)
+SP
+# 演算の本体が分からないなら掛けない
+cat > ng.sp <<'SP'
+>> n q where(1 <= n <= 1000 && 1 <= q <= 1000)
+op = (x: int, y: int) -> int => x + y
+t = SegTree<int>(n, 0, op)
+for i in q:
+    t[i % n] = i
+print(t.all_prod)
+SP
+"$SPELL" --complexity ng.sp > actual
+grep -F '未推定: 区間木の結合・作用・合成の費用' actual
+
 === complexity-segtree-callbacks
 # 区間木の演算は構築時に調べ、操作ごとに掛ける
 --- script
