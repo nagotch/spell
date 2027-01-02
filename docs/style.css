@@ -436,6 +436,7 @@ details.detail-box figure.code, details.detail-box figure.out { margin: 16px 0; 
 
 /* 早見表は分類ごとの表を詰めて並べ、書き方の欄の位置をそろえる */
 table.quick { margin: 14px 0 20px; }
+table.quick td { padding-top: 5px; padding-bottom: 5px; }
 table.quick td:first-child { width: 42%; }
 
 @media (max-width: 640px) {

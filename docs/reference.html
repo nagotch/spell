@@ -35,6 +35,7 @@
 <aside class="side">
   <p class="side-h">このページ</p>
   <ul class="side-list">
+    <li><a href="#quick">早見表</a></li>
     <li><a href="#s01">値とリテラル</a></li>
     <li><a href="#s02">演算子と優先順位</a></li>
     <li><a href="#s03">変数・代入・スコープ</a></li>
@@ -80,6 +81,152 @@
 <p>
   字句規則と構文の全体は、パーサとレキサの実装に沿った<a href="grammar.html">文法書（EBNF）</a>を参照してください。
 </p>
+
+<h2 id="quick">早見表</h2>
+<p>競プロで引くことが多い書き方です。左の欄から詳しい節へ飛べます。</p>
+
+<table class="quick">
+  <tr><th>入力</th><th>書き方</th></tr>
+  <tr><td><a href="#search-入力">整数と配列を読む</a></td><td><code>&gt;&gt; n, a[n]</code></td></tr>
+  <tr><td><a href="#search-入力">1 始まりを 0 始まりで読む</a></td><td><code>&gt;&gt; u-, v-</code></td></tr>
+  <tr><td><a href="#search-入力">文字列を読む / 文字のグリッド</a></td><td><code>&gt;&gt;&gt; s</code> / <code>&gt;&gt;&gt; g[h]</code></td></tr>
+  <tr><td><a href="#search-入力">数値のグリッドを読む</a></td><td><code>g = in[h][w]</code></td></tr>
+</table>
+
+<table class="quick">
+  <tr><th>出力</th><th>書き方</th></tr>
+  <tr><td><a href="#search-出力">空白区切りで出す / 改行なし</a></td><td><code>&lt;&lt; a b</code> / <code>&lt;&lt; x end=" "</code></td></tr>
+  <tr><td><a href="#search-入力">Yes / No を出す</a></td><td><code>yn n &gt; 2</code></td></tr>
+  <tr><td><a href="#search-出力">調べたい値を出す（提出では消える）</a></td><td><code>debug(a, d)</code></td></tr>
+</table>
+
+<table class="quick">
+  <tr><th>反復</th><th>書き方</th></tr>
+  <tr><td><a href="#search-分岐とループ">n 回 / 1 から n まで</a></td><td><code>i@n:</code> / <code>for i in 1..=n:</code></td></tr>
+  <tr><td><a href="#search-range">降順に回す</a></td><td><code>for i in (0..n).rev:</code></td></tr>
+  <tr><td><a href="#search-ループ分解と-enum">添え字つきで回す</a></td><td><code>for i, x in a.enum:</code></td></tr>
+</table>
+
+<table class="quick">
+  <tr><th>配列</th><th>書き方</th></tr>
+  <tr><td><a href="#search-配列リテラル">n 個 / h×w を同じ値で作る</a></td><td><code>[0] * n</code> / <code>[[-1] * w] * h</code></td></tr>
+  <tr><td><a href="#search-配列-t">昇順 / 降順 / キー順</a></td><td><code>a.sorted</code> / <code>a.sorted.rev</code> / <code>a.sorted_by(-_)</code></td></tr>
+  <tr><td><a href="#search-配列-t">変換して絞って合計</a></td><td><code>a.map(_ * 2).filter(_ &gt; 2).sum</code></td></tr>
+  <tr><td><a href="#search-配列-t">部分配列 / 末尾 / 区間和</a></td><td><code>a[l:r]</code> / <code>a[-1]</code> / <code>a.sum(l..r)</code></td></tr>
+  <tr><td><a href="#search-配列-t">最大 / 個数 / 条件を満たす個数</a></td><td><code>a.max()</code> / <code>a.count(v)</code> / <code>a.count_if(_ &gt; 0)</code></td></tr>
+  <tr><td><a href="#search-配列-t">累積和 / 重複除去 / 座標圧縮</a></td><td><code>a.cumsum</code> / <code>a.unique</code> / <code>a.compress</code></td></tr>
+  <tr><td><a href="#search-二分探索-first_true-last_true">条件を満たす最小の値（二分探索）</a></td><td><code>first_true(0..n, i =&gt; a[i] &gt;= v)</code></td></tr>
+</table>
+
+<table class="quick">
+  <tr><th>辞書・コレクション</th><th>書き方</th></tr>
+  <tr><td><a href="#search-dict-k-v-辞書">辞書で数える</a></td><td><code>d: Dict&lt;str, int&gt; = Dict()</code> → <code>d[s] += 1</code></td></tr>
+  <tr><td><a href="#search-set-t-集合">集合</a></td><td><code>t = Set&lt;int&gt;()</code> / <code>t.add(x)</code> / <code>x in t</code></td></tr>
+  <tr><td><a href="#search-deque-t-両端キュー">キューへ入れる / 取り出す</a></td><td><code>q = Deque&lt;int&gt;()</code> / <code>q &lt;- v</code> / <code>x &lt;- q</code></td></tr>
+  <tr><td><a href="#search-heap-t-優先度付きキュー">小さい順に取り出す</a></td><td><code>h = Heap&lt;int&gt;()</code> / <code>h.push(v)</code> / <code>h.pop()</code></td></tr>
+</table>
+
+<table class="quick">
+  <tr><th>関数</th><th>書き方</th></tr>
+  <tr><td><a href="#s05">最小値 / 最大値の更新</a></td><td><code>best = INF</code> → <code>chmin(best, x)</code> / <code>chmax(b, x)</code></td></tr>
+  <tr><td><a href="#search-自動メモ化-memo">再帰をメモ化する</a></td><td><code>#[memo]</code> を <code>def</code> の上に置く</td></tr>
+  <tr><td><a href="#search-借用引数-ro-rw">引数の配列を書き換える</a></td><td><code>def add(rw xs: [int], v: int):</code>（呼ぶ側は <code>add(a, 9)</code>）</td></tr>
+  <tr><td><a href="#search-外の変数の書き換え-rw">外の変数を書き換える</a></td><td>関数の先頭に <code>rw cnt, seen</code></td></tr>
+  <tr><td><a href="#search-bit-全探索">bit 全探索</a></td><td><code>for mask in 1 &lt;&lt; n:</code> → <code>for i in mask.bits:</code></td></tr>
+</table>
+
+<table class="quick">
+  <tr><th>定数</th><th>書き方</th></tr>
+  <tr><td><a href="#search-inf">無限大 / 整数の端</a></td><td><code>INF</code> / <code>INT_MAX</code> / <code>INT_MIN</code></td></tr>
+  <tr><td><a href="#search-dir4-dir8-方向定数">グリッドの 4 方向 / 8 方向</a></td><td><code>for d in DIR4 { }</code> / <code>DIR8</code></td></tr>
+  <tr><td><a href="#search-bool-値">真偽値</a></td><td><code>true</code> / <code>false</code> / <code>T</code> / <code>F</code></td></tr>
+</table>
+
+<details class="detail-box">
+<summary>早見表の書き方をまとめて動かす例</summary>
+<figure class="code">
+  <figcaption>例 — 早見表</figcaption>
+<pre>&gt;&gt; n, a[n]
+&gt;&gt; u-, v-
+&gt;&gt;&gt; s
+g = in[2][3]
+yn n &gt; 2
+&lt;&lt; u v s g[1][2]
+for i, x in a.enum:
+    &lt;&lt; i x end=" "
+&lt;&lt; ""
+&lt;&lt; a.sorted a.sorted.rev a.sorted_by(-_) sep=" | "
+&lt;&lt; a.map(_ * 2).filter(_ &gt; 2).sum
+&lt;&lt; a[0:2] a[-1] a.sum(1..3)
+&lt;&lt; a.max() a.count(1) a.count_if(_ &gt; 0)
+&lt;&lt; a.cumsum a.unique a.compress sep=" | "
+&lt;&lt; first_true(0..n, i =&gt; a.sorted[i] &gt;= 3)
+d: Dict&lt;str, int&gt; = Dict()
+d[s] += 1
+t = Set&lt;int&gt;()
+t.add(5)
+q = Deque&lt;int&gt;()
+q &lt;- 7
+x &lt;- q
+h = Heap&lt;int&gt;()
+h.push(2)
+h.push(1)
+yn 5 in t
+&lt;&lt; d[s] x h.pop()
+best = INF
+chmin(best, a[0])
+&lt;&lt; best
+#[memo]
+def fib(k: int) -&gt; int:
+    if k &lt; 2:
+        return k
+    return fib(k - 1) + fib(k - 2)
+def add(rw xs: [int], v: int):
+    xs &lt;- v
+add(a, 9)
+&lt;&lt; fib(40) a
+for mask in 1 &lt;&lt; 2:
+    for i in mask.bits:
+        &lt;&lt; mask i
+for d in DIR4 {
+    &lt;&lt; d
+}
+&lt;&lt; INF</pre>
+</figure>
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>4 3 1 4 1
+2 3
+abc
+1 2 3
+4 5 6</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>Yes
+1 2 abc 6
+0 3 1 1 2 4 3 1 
+1 1 3 4 | 4 3 1 1 | 4 3 1 1
+14
+3 1 1 5
+4 2 4
+3 4 8 9 | 3 1 4 | 1 0 2 0
+2
+Yes
+1 7 1
+3
+102334155 3 1 4 1 9
+1 0
+2 1
+3 0
+3 1
+1 0
+0 1
+-1 0
+0 -1
+inf</pre>
+</figure>
+</details>
 
 <h2 id="s01"><span class="no">01</span>値とリテラル</h2>
 
