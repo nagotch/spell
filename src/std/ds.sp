@@ -62,6 +62,18 @@ class SegTree<T> {
         return self.d[i + self.size];
     }
 
+    # `__at__` は葉を直接書き換えて親の更新を飛ばすので付けない。
+    # 複合代入や chmin は、読み出して `__setitem__` へ書き戻す
+    #[doc("t[i] で位置 i の要素を返す。get(i) と同じ。O(1)。")]
+    def __getitem__(ro self, i: int) -> T {
+        return self.get(i);
+    }
+
+    #[doc("t[i] = x で位置 i の値を x に置き換える。set(i, x) と同じ。O(log n)。")]
+    def __setitem__(self, i: int, x: T) {
+        self.set(i, x);
+    }
+
     #[doc("半開区間 [l, r) の要素を結合する。空区間では単位元を返す。")]
     def prod(ro self, l: int, r: int) -> T {
         l := l;

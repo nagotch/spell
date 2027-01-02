@@ -337,6 +337,13 @@ static void expand_syntax(Node* node) {
     }
 }
 
+// 文の並びにある複合代入は値が捨てられる（入れ子の文は親が印を付ける）
+static void mark_discarded(Node* n) {
+    for (; n; n = n->next) {
+        n->value_discarded = true;
+    }
+}
+
 static void desugar_node(Node* node) {
     if (!node) {
         return;
@@ -347,6 +354,15 @@ static void desugar_node(Node* node) {
     desugar_node(node->cond);
     desugar_node(node->then);
     desugar_node(node->els);
+    if (node->kind == ND_BLOCK && !node->comp_block) {
+        mark_discarded(node->body);
+    } else if (node->kind == ND_IF || node->kind == ND_WHILE) {
+        mark_discarded(node->init);
+        mark_discarded(node->then);
+        mark_discarded(node->els);
+        mark_discarded(node->inc);
+    }
+
     desugar_node(node->init);
     desugar_node(node->inc);
     desugar_node(node->body);
@@ -369,11 +385,13 @@ static void desugar_node(Node* node) {
         node->right_child = combined;
         // 対象は読み取りでもあるため、定義収集では定義として数えない。
         node->from_opassign = true;
+        node->opassign_value = !node->value_discarded;
     }
 }
 
 void desugar(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
+        mark_discarded(fn->body);
         desugar_node(fn->body);
         desugar_node(fn->guard);
         if (fn->klass) {
