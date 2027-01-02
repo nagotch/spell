@@ -21,8 +21,13 @@
 #     ("p", HTML) / ("note", HTML) / ("ul", [HTML, ...])
 #     ("table", [見出し...], [[セルHTML...], ...])
 #     ("methods", [(シグネチャ, 説明HTML), ...] または
-#                 [(シグネチャ, 説明HTML, メソッド名), ...])
+#                 [(シグネチャ, 説明HTML, メソッド名), ...] または
+#                 [(シグネチャ, 要約HTML, メソッド名, 細則HTML), ...], 任意で分類)
 #       メソッド名を付けた行には id="m-<名前>" が付き、検索対象になる
+#       4つ目の細則は行の中に折りたたむ。LSP のホバーには「。」でつないで出る
+#       分類 [(見出し, [メソッド名 または (メソッド名, 一覧の表示名), ...],
+#       任意で表の後ろのブロック), ...] を付けると、名前の一覧と分類ごとの表になる。
+#       全行をちょうど1回ずつ入れる。行の順（LSP の表の順）は変えなくてよい
 #     ("example", {"title", "code", "stdout", 任意で "stdin" / "argv" /
 #                  "stderr" / "exit"})
 #       例は生成時に全てコンパイル・実行され、出力が一致しなければ
@@ -41,6 +46,43 @@ GROUPS = [
     "引数とファイル",
     "文字",
     "初期値ファクトリ",
+]
+
+# ライブラリ目次の「目的から引く」。(したいこと, [(表示名, docs/lib/ からのリンク), ...])
+PURPOSES = [
+    ("入力を読む", [("read_int", "read_int.html"), ("read_ints", "read_ints.html"),
+                    ("read_ints2", "read_ints2.html"), ("read_token", "read_token.html"),
+                    ("read_line", "read_line.html"), ("read_str", "read_str.html")]),
+    ("出力する", [("print", "print.html"), ("yn", "print_yn.html"), ("eprint", "eprint.html"),
+                  ("exit", "exit.html")]),
+    ("並べ替える", [("sort / sorted_by", "array.html#g-並べ替え")]),
+    ("合計・最大・個数を出す", [("sum / min / count", "array.html#g-集約"),
+                                ("min", "min.html"), ("max", "max.html")]),
+    ("変換して絞り込む", [("map / filter", "array.html#g-変換"),
+                          ("find_if / any", "array.html#g-検索と判定")]),
+    ("文字列を扱う", [("str", "str.html"), ("chr", "chr.html")]),
+    ("数える・対応づける", [("Dict", "dict.html"), ("Set", "set.html")]),
+    ("順序を保って引く", [("OrderedSet", "orderedset.html"), ("OrderedMap", "orderedmap.html")]),
+    ("先頭・最小から取り出す", [("Deque", "deque.html"), ("Heap", "heap.html")]),
+    ("区間の和・最小を求める", [("sum(l..r)", "array.html#m-sum_range"), ("SegTree", "segtree.html"),
+                                ("LazySegTree", "lazysegtree.html"), ("SegTreeBeats", "segtreebeats.html")]),
+    ("連結成分をまとめる", [("DSU", "dsu.html")]),
+    ("二分探索する", [("first_true", "first_true.html")]),
+    ("座標を圧縮する", [("compress", "array.html#m-compress"), ("Compress", "compress.html")]),
+    ("グリッドと座標", [("Pos2", "pos2.html"), ("Pos3", "pos3.html"), ("DIR4", "dir4.html"),
+                        ("transpose", "array.html#m-transpose")]),
+    ("余りをとる・分数で計算する", [("mint99", "mint99.html"), ("mint17", "mint17.html"),
+                                    ("ModInt", "modint.html"), ("frac", "frac.html")]),
+    ("整数の計算と bit 操作", [("int", "int.html"), ("gcd", "gcd.html"),
+                               ("ceil_div", "ceil_div.html"), ("abs", "abs.html")]),
+    ("繰り返しと連番", [("Range", "range.html"), ("iota", "iota.html")]),
+    ("順列を全探索する", [("perms", "perms.html"), ("next_perm", "array.html#m-next_perm"),
+                        ("prev_perm", "array.html#m-prev_perm")]),
+    ("進数を変換する", [("digits / to_base", "int.html#search-進数変換"),
+                        ("from_digits", "array.html#m-from_digits"),
+                        ("from_base", "str.html#m-from_base")]),
+    ("ファイルと引数", [("args", "args.html"), ("read_file", "read_file.html"),
+                        ("write_file", "write_file.html")]),
 ]
 
 PAGES = [
@@ -69,23 +111,21 @@ PAGES = [
             ("len", "文字数（バイト数ではなく文字コードの個数）。プロパティなので <code>s.len</code> と書く", "len"),
             ("s[i]", "i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じ規則"
              "（許可範囲は -長さ..長さ-1 で、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー", "getitem"),
-            ("s[i] = v", "i 番目の文字を <code>v</code> の先頭の文字で置き換える（<code>__setitem__</code>）。"
-             "負の添え字は末尾から数える。<code>i</code> の範囲外と <code>v</code> が空文字列の場合は実行時エラー"
-             "（<code>for</code> の書き戻しは空文字列なら何もしない）。<code>v</code> が <code>str</code> 以外ならコンパイルエラー。"
-             "書き込み前に受け手を複製して付け替えるため、変数に代入した別名やリテラルなどの共有先は変わらない"
-             "（ただし <code>__setitem__</code> の直接呼び出しは複製を通らない）", "setitem"),
+            ("s[i] = v", "i 番目の文字を <code>v</code> の先頭の文字で置き換える（<code>__setitem__</code>）", "setitem",
+             "負の添え字は末尾から数える。"
+             "<code>i</code> の範囲外と <code>v</code> が空文字列の場合は実行時エラー（<code>for</code> の書き戻しは空文字列なら何もしない）。"
+             "<code>v</code> が <code>str</code> 以外ならコンパイルエラー。"
+             "書き込み前に受け手を複製して付け替えるため、変数に代入した別名やリテラルなどの共有先は変わらない（ただし <code>__setitem__</code> の直接呼び出しは複製を通らない）"),
             ("s?[i]", "安全添え字。範囲内かどうかを返し、比較の中では範囲外が比較全体を偽にする"
-             "（詳しくは <a href=\"array.html\">array</a> の安全添え字の節）", "safeindex"),
+             "（詳しくは <a href=\"array.html#search-安全添え字\">array</a> の安全添え字の節）", "safeindex"),
             ("s[i:j]", "スライス。i 以上 j 未満の部分文字列（新しい <code>str</code>）。"
              "端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める", "slice"),
             ("s + t", "連結した新しい文字列（<code>__add__</code>）", "add"),
             ("s * n", "<code>n</code> 回繰り返した新しい文字列（<code>__mul__</code>）。<code>n</code> が 0 以下なら空文字列。"
              "<code>n * s</code> の順には書けない", "mul"),
-            ("s + n / n + s / s - n / s - t", "文字演算。<code>s</code> と <code>t</code> が長さ1の文字列のとき、"
-             "<code>s + n</code>・<code>n + s</code> は文字コードに <code>n</code> を足した（下位1バイトに丸めた）長さ1の文字列、"
-             "<code>s - n</code> は引いた文字列、<code>s - t</code> は文字コードの差（<code>int</code>）。"
-             "長さが1でない文字列には実行時エラー「エラー: 文字演算には長さ1の文字列が必要です」。"
-             "文字列と整数の自動変換ではない", "charop"),
+            ("s + n / n + s / s - n / s - t", "文字演算。"
+             "<code>s</code> と <code>t</code> が長さ1の文字列のとき、<code>s + n</code>・<code>n + s</code> は文字コードに <code>n</code> を足した（下位1バイトに丸めた）長さ1の文字列、<code>s - n</code> は引いた文字列、<code>s - t</code> は文字コードの差（<code>int</code>）", "charop",
+             "長さが1でない文字列には実行時エラー「エラー: 文字演算には長さ1の文字列が必要です」。文字列と整数の自動変換ではない"),
             ("s == t / s != t", "中身の比較（<code>__eq__</code> / <code>__ne__</code>）", "eq"),
             ("s < t / s <= t / s > t / s >= t", "辞書順（文字コードの列としての大小）。共通部分が等しければ短い方が小さい"
              "（<code>__lt__</code> / <code>__le__</code> / <code>__gt__</code> / <code>__ge__</code>）", "lt"),
@@ -101,9 +141,9 @@ PAGES = [
              "<code>sep.join(a)</code> の形で使う", "join"),
             ("to_int() -> int", "atoi 式の変換。先頭の空白（スペース・タブ・改行など）と符号を読み、"
              "数字が続く間だけ読む。数字以外で止まり、数字が無ければ 0。プロパティ（<code>s.to_int</code> とも書ける）", "to_int"),
-            ("from_base(b: int) -> int", "<code>b</code> 進法（2 以上 36 以下）の文字列を整数にする。英字は大文字でも小文字でもよく、"
-             "先頭の <code>-</code> / <code>+</code> を 1 つ受け付ける。<code>to_int</code> と違い全体を検査し、"
-             "空文字列（符号だけを含む）、進数外の文字（前後の空白も）、<code>int</code> に収まらない値、範囲外の <code>b</code> は実行時エラー", "from_base"),
+            ("from_base(b: int) -> int", "<code>b</code> 進法（2 以上 36 以下）の文字列を整数にする", "from_base",
+             "英字は大文字でも小文字でもよく、先頭の <code>-</code> / <code>+</code> を 1 つ受け付ける。"
+             "<code>to_int</code> と違い全体を検査し、空文字列（符号だけを含む）、進数外の文字（前後の空白も）、<code>int</code> に収まらない値、範囲外の <code>b</code> は実行時エラー"),
             ("replace(old: str, new: str) -> str", "<code>old</code> の重ならない出現を左から全部 "
              "<code>new</code> に置き換えた新しい文字列。<code>old</code> が空文字列の場合は、"
              "各文字の間と両端に <code>new</code> を挟む（Python と同じ）", "replace"),
@@ -112,6 +152,47 @@ PAGES = [
             ("upper() -> str", "ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。それ以外の文字はそのまま。プロパティ（<code>s.upper</code> とも書ける）", "upper"),
             ("lower() -> str", "ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。それ以外の文字はそのまま。プロパティ（<code>s.lower</code> とも書ける）", "lower"),
             ("rev", "逆順にした新しい文字列（プロパティとして <code>s.rev</code> と書く）", "rev"),
+        ], [
+            ("読み書きと切り出し", ["len", ("getitem", "s[i]"), ("setitem", "s[i] = v"), ("safeindex", "s?[i]"),
+                                    ("slice", "s[i:j]")], [
+                ("example", {
+                    "title": "基本",
+                    "code": "s = \"hello\"\n<< s.len\n<< s[0]\n<< s[-1]\n<< s + \" world\"\n<< s == \"hello\"",
+                    "stdout": "5\nh\no\nhello world\ntrue\n",
+                }),
+                ("example", {
+                    "title": "添え字による書き換え",
+                    "code": "s = \"abba\"\nt = s\ns[0] = \"c\"\n<< s\n<< t",
+                    "stdout": "cbba\nabba\n",
+                }),
+            ]),
+            ("連結・比較・文字演算", [("add", "s + t"), ("mul", "s * n"), ("charop", "s - t"),
+                                      ("eq", "s == t"), ("lt", "s < t")], [
+                ("example", {
+                    "title": "繰り返しと文字演算",
+                    "code": "<< \"ab\" * 3\n<< \"a\" + 1\n<< 2 + \"a\"\n<< \"d\" - 1\n<< \"d\" - \"a\"\n<< \"ab\" < \"b\"",
+                    "stdout": "ababab\nb\nc\nc\n3\ntrue\n",
+                }),
+            ]),
+            ("検索と判定", ["starts_with", "ends_with", "find", "contains", ("in", "t in s"), "count"], [
+                ("example", {
+                    "title": "検索系のメソッド",
+                    "code": "s = \"hello world\"\n<< s.starts_with(\"hello\")\n<< s.ends_with(\"world\")\n<< s.find(\"o\")\n<< s.find(\"zz\")\n<< s.contains(\"lo w\")",
+                    "stdout": "true\ntrue\n4\n-1\ntrue\n",
+                }),
+            ]),
+            ("分割と変換", ["split", "join", "to_int", "from_base", "replace", "strip", "upper", "lower", "rev"], [
+                ("example", {
+                    "title": "split / join / to_int",
+                    "code": "<< \"a,b,,c\".split(\",\")\n<< \"-\".join([\"a\", \"b\", \"c\"])\n<< \"  -42abc\".to_int()",
+                    "stdout": "a b  c\na-b-c\n-42\n",
+                }),
+                ("example", {
+                    "title": "置換・整形・変換",
+                    "code": "<< \"hello world\".replace(\"o\", \"0\")\n<< \"abc\".replace(\"\", \"-\")\n<< \"  hi  \".strip()\n<< \"aXbXc\".count(\"X\")\n<< \"aBc\".upper()\n<< \"AbC\".lower()",
+                    "stdout": "hell0 w0rld\n-a-b-c-\nhi\n2\nABC\nabc\n",
+                }),
+            ]),
         ]),
         ("h2", "条件と反復"),
         ("p", "条件（<code>if</code> / <code>while</code> の条件など）に文字列を書くと、"
@@ -119,39 +200,9 @@ PAGES = [
               "<code>for c in s</code> は1文字ずつの <code>str</code> を返し、ループ変数への代入は"
               "元の文字列へ書き戻されます（代入された文字列の先頭の文字で置き換わり、空文字列なら何もしません）。"),
         ("example", {
-            "title": "基本",
-            "code": "s = \"hello\"\n<< s.len\n<< s[0]\n<< s[-1]\n<< s + \" world\"\n<< s == \"hello\"",
-            "stdout": "5\nh\no\nhello world\ntrue\n",
-        }),
-        ("example", {
-            "title": "添え字による書き換え",
-            "code": "s = \"abba\"\nt = s\ns[0] = \"c\"\n<< s\n<< t",
-            "stdout": "cbba\nabba\n",
-        }),
-        ("example", {
             "title": "反復と書き戻し",
             "code": "s = \"abc\"\nfor c in s {\n    c = \"x\"\n}\n<< s",
             "stdout": "xxx\n",
-        }),
-        ("example", {
-            "title": "繰り返しと文字演算",
-            "code": "<< \"ab\" * 3\n<< \"a\" + 1\n<< 2 + \"a\"\n<< \"d\" - 1\n<< \"d\" - \"a\"\n<< \"ab\" < \"b\"",
-            "stdout": "ababab\nb\nc\nc\n3\ntrue\n",
-        }),
-        ("example", {
-            "title": "検索系のメソッド",
-            "code": "s = \"hello world\"\n<< s.starts_with(\"hello\")\n<< s.ends_with(\"world\")\n<< s.find(\"o\")\n<< s.find(\"zz\")\n<< s.contains(\"lo w\")",
-            "stdout": "true\ntrue\n4\n-1\ntrue\n",
-        }),
-        ("example", {
-            "title": "split / join / to_int",
-            "code": "<< \"a,b,,c\".split(\",\")\n<< \"-\".join([\"a\", \"b\", \"c\"])\n<< \"  -42abc\".to_int()",
-            "stdout": "a b  c\na-b-c\n-42\n",
-        }),
-        ("example", {
-            "title": "置換・整形・変換",
-            "code": "<< \"hello world\".replace(\"o\", \"0\")\n<< \"abc\".replace(\"\", \"-\")\n<< \"  hi  \".strip()\n<< \"aXbXc\".count(\"X\")\n<< \"aBc\".upper()\n<< \"AbC\".lower()",
-            "stdout": "hell0 w0rld\n-a-b-c-\nhi\n2\nABC\nabc\n",
         }),
         ("example", {
             "title": "スライスと反復での書き換え",
@@ -215,8 +266,9 @@ PAGES = [
         ("methods", [
             ("popcount", "立っている bit の数。プロパティ（<code>x.popcount</code> とも <code>x.popcount()</code> とも書ける）。"
              "<code>0</code> なら 0、<code>-1</code> なら 64。命令 <code>popcnt</code>", "popcount"),
-            ("bit(i: int) -> bool", "下から <code>i</code> 番目（0 始まり）の bit が立っているか。<code>(x &gt;&gt; i &amp; 1) == 1</code> と同じ"
-             "（シフトの規則に従い、<code>i</code> が負なら実行時エラー（提出モードでは未定義）、64 以上なら符号の bit。呼び出しにはならず、その式に展開される）", "bit"),
+            ("bit(i: int) -> bool", "下から <code>i</code> 番目（0 始まり）の bit が立っているか", "bit",
+             "<code>(x &gt;&gt; i &amp; 1) == 1</code> と同じ（シフトの規則に従い、<code>i</code> が負なら実行時エラー（提出モードでは未定義）、64 以上なら符号の bit。"
+             "呼び出しにはならず、その式に展開される）"),
             ("ctz", "最下位の立っている bit の位置（0 始まり）。<b>0 のときは 64</b>。プロパティ。"
              "命令 <code>bsf</code>（0 の場合分けは <code>cmovz</code>）", "ctz"),
             ("bools(n: int) -> [bool]", "下位 <code>n</code> 個の bit を 0 番目から並べた長さ <code>n</code> の <code>[bool]</code>。"
@@ -245,13 +297,18 @@ PAGES = [
         }),
         ("h2", "進数変換"),
         ("methods", [
-            ("digits(b: int) -> [int]", "非負の整数を <code>b</code> 進法（<code>b &gt;= 2</code>）の桁の配列にする。<b>上位の桁が先頭</b>で、"
-             "<code>0.digits(b)</code> は <code>[0]</code>。<code>b &lt; 2</code> と負の整数は実行時エラー", "digits"),
+            ("digits(b: int) -> [int]", "非負の整数を <code>b</code> 進法（<code>b &gt;= 2</code>）の桁の配列にする", "digits",
+             "<b>上位の桁が先頭</b>で、<code>0.digits(b)</code> は <code>[0]</code>。"
+             "<code>b &lt; 2</code> と負の整数は実行時エラー"),
             ("digits(b: int, len: int) -> [int]", "長さが <code>len</code> になるまで先頭を 0 で埋める。<code>len</code> は最小の長さで、"
-             "桁数が <code>len</code> より多いときは切り捨てずに全桁を返す（<code>len</code> が 0 以下なら <code>digits(b)</code> と同じ）"),
-            ("to_base(b: int) -> str", "<code>b</code> 進法（2 以上 36 以下）の文字列にする。10 以上の桁は小文字の <code>a</code>-<code>z</code>、"
-             "負の数は先頭に <code>-</code>、0 は <code>\"0\"</code>。範囲外の <code>b</code> は実行時エラー。"
-             "負の数のリテラルは <code>(-255).to_base(16)</code> のように括弧で囲む", "to_base"),
+             "桁数が <code>len</code> より多いときは切り捨てずに全桁を返す（<code>len</code> が 0 以下なら <code>digits(b)</code> と同じ）", "digits_len"),
+            ("to_base(b: int) -> str", "<code>b</code> 進法（2 以上 36 以下）の文字列にする", "to_base",
+             "10 以上の桁は小文字の <code>a</code>-<code>z</code>、負の数は先頭に <code>-</code>、0 は <code>\"0\"</code>。"
+             "範囲外の <code>b</code> は実行時エラー。"
+             "負の数のリテラルは <code>(-255).to_base(16)</code> のように括弧で囲む"),
+        ], [
+            ("桁の配列", ["digits", ("digits_len", "digits(b, len)")]),
+            ("文字列", ["to_base"]),
         ]),
         ("p", "逆向きは <a href=\"array.html#m-from_digits\">[int].from_digits(b)</a> と "
               "<a href=\"str.html#m-from_base\">str.from_base(b)</a> です。"),
@@ -333,28 +390,34 @@ PAGES = [
     "keywords": ["配列", "リスト", "array", "列"],
     "signature": "class array<T>",
     "intro": [
-        "配列リテラル <code>[1, 2, 3]</code>、詰め物つきの生成 <code>[fill; n]</code>、空の <code>[]</code> が作ります。"
-        "リテラルは評価のたびに新しい配列が作られます（前に作った配列が上書きされることはありません）。"
-        "<code>[fill; n]</code> の fill が配列のときは、形（リテラル・変数・呼び出し結果）によらずスロットごとに複製が入るため、"
-        "行同士が共有されることはありません。",
-        "配列は<strong>値</strong>です。代入・関数の戻り値・リテラルの要素・辞書への格納など、値が束縛されるたびに"
-        "ディープコピーされるため、<code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わりません"
-        "（使いまわし＝エイリアスはありません。通常の参照クラスの要素は実体を共有します）。無印の関数引数は読み取り専用です。",
-        "配列は容量を持ちます。作りたての配列は容量＝要素数です。",
+        "<code>[1, 2, 3]</code>・<code>[fill; n]</code>・<code>[]</code> で作ります。配列は<strong>値</strong>で、"
+        "<code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わりません。"
+        "無印の関数引数は読み取り専用です。",
     ],
     "sections": [
+        ("fine", "細則: 生成・コピー・容量", [
+            ("ul", [
+                "配列リテラル <code>[1, 2, 3]</code>、詰め物つきの生成 <code>[fill; n]</code>、空の <code>[]</code> が作ります。"
+                "リテラルは評価のたびに新しい配列が作られます（前に作った配列が上書きされることはありません）",
+                "<code>[fill; n]</code> の fill が配列のときは、形（リテラル・変数・呼び出し結果）によらずスロットごとに複製が入るため、"
+                "行同士が共有されることはありません",
+                "代入・関数の戻り値・リテラルの要素・辞書への格納など、値が束縛されるたびにディープコピーされます"
+                "（使いまわし＝エイリアスはありません。通常の参照クラスの要素は実体を共有します）",
+                "配列は容量を持ちます。作りたての配列は容量＝要素数です",
+            ]),
+        ]),
         ("h2", "メソッドと演算"),
         ("methods", [
             ("len", "要素数（プロパティとして <code>a.len</code> と書く）", "len"),
-            ("a[i]", "要素の読み書き。添え字の許可範囲は下の「添え字の範囲」参照", "getitem"),
-            ("a?[i][j]...", "安全添え字。全段の範囲を検査する読み取り専用の形（下の「安全添え字」参照）", "safeindex"),
+            ("a[i]", "要素の読み書き。添え字の許可範囲は下の「<a href=\"#search-添え字の範囲\">添え字の範囲</a>」参照", "getitem"),
+            ("a?[i][j]...", "安全添え字。全段の範囲を検査する読み取り専用の形（下の「<a href=\"#search-安全添え字\">安全添え字</a>」参照）", "safeindex"),
             ("a[i:j]", "スライス。i 以上 j 未満の部分配列（要素をコピーした新しい配列）。"
              "端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める", "slice"),
             ("append(v) -> int", "末尾に要素を足し、新しい要素数を返す。コンパイラが処理する組み込み操作"
-             "（下の「append と値セマンティクス」参照）", "append"),
+             "（下の「<a href=\"#search-append-と値セマンティクス\">append と値セマンティクス</a>」参照）", "append"),
             ("a + b", "連結した新しい配列（<code>__add__</code>）", "add"),
             ("a += b", "<code>b</code> の要素を <code>a</code> の末尾へ足す。結果は <code>a = a + b</code> と同じで、"
-             "ふつうは償却 O(<code>b.len</code>)（下の「配列の += と計算量」参照）", "iadd"),
+             "ふつうは償却 O(<code>b.len</code>)（下の「<a href=\"#search-配列の-と計算量\">配列の += と計算量</a>」参照）", "iadd"),
             ("a * n", "<code>n</code> 回繰り返した新しい配列（<code>__mul__</code>）。要素が配列なら各繰り返しは独立した複製になる", "mul"),
             ("a == b / a != b", "中身の比較（<code>__eq__</code> / <code>__ne__</code>）", "eq"),
             ("a < b / a <= b / a > b / a >= b", "辞書順の比較（<code>__lt__</code> / <code>__le__</code> / <code>__gt__</code> / <code>__ge__</code>）。"
@@ -363,170 +426,208 @@ PAGES = [
              "そのエントリは引けなくなる", "hash"),
             ("__str__() -> str", "要素を空白区切りで並べた文字列（<code>print</code> などの文字列化に使われる）。"
              "入れ子の配列も平らに並ぶ。ただし <code>print</code> に2次元配列を直接渡したときは1行ずつ出力される", "str"),
-            ("pop() -> T", "末尾の要素を取り除いて返す（破壊的）。括弧は省略できない（<code>a.pop</code> はコンパイルエラー）。"
-             "<code>rw</code> でない引数（無印引数）の配列には呼べない。容量は保たれ、<code>a.sum(l..r)</code> のキャッシュも正しく無効化される。"
-             "<strong>空の配列では実行時エラー「エラー: 空の配列の pop はできません」</strong>"
-             "（debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する）", "pop"),
+            ("pop() -> T", "末尾の要素を取り除いて返す（破壊的）。括弧は省略できない（<code>a.pop</code> はコンパイルエラー）", "pop",
+             "<code>rw</code> でない引数（無印引数）の配列には呼べない。"
+             "容量は保たれ、<code>a.sum(l..r)</code> のキャッシュも正しく無効化される。"
+             "<strong>空の配列では実行時エラー「エラー: 空の配列の pop はできません」</strong>（debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する）"),
             ("sort()", "昇順に並べ替える（インプレース）。<strong>安定ソートではない</strong>"
              "（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要", "sort"),
             ("sorted() -> [T]", "並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要。"
              "プロパティなので括弧を省略して <code>a.sorted</code> とも書ける", "sorted"),
             ("unique() -> [T]", "最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)。"
              "プロパティ（<code>a.unique</code> とも書ける）", "unique"),
-            ("next_perm() -> bool", "辞書順で次の順列にその場で書き換えて <code>true</code>。最後の順列（降順）なら昇順に戻して <code>false</code>。"
-             "重複する要素があっても異なる順列を 1 回ずつ辿り、空と 1 要素は <code>false</code>。要素型に <code>__lt__</code> が必要。O(n)", "next_perm"),
+            ("next_perm() -> bool", "辞書順で次の順列にその場で書き換えて <code>true</code>。"
+             "最後の順列（降順）なら昇順に戻して <code>false</code>", "next_perm",
+             "重複する要素があっても異なる順列を 1 回ずつ辿り、空と 1 要素は <code>false</code>。"
+             "要素型に <code>__lt__</code> が必要。O(n)"),
             ("prev_perm() -> bool", "辞書順で前の順列にその場で書き換えて <code>true</code>。最初の順列（昇順）なら降順に戻して <code>false</code>。O(n)", "prev_perm"),
             ("perms", "昇順に並べた状態から、異なる順列を辞書順にすべて辿る反復対象（プロパティ。<code>for p in a.perms:</code>）。"
              "元の配列は変わらない。詳しくは <a href=\"perms.html\">perms</a>", "perms"),
-            ("from_digits(b: int) -> int", "<code>[int]</code> 専用。<b>上位の桁が先頭</b>の配列を <code>b</code> 進法（<code>b &gt;= 2</code>）の整数にする。"
-             "空配列は 0。各要素の範囲は調べない（<code>[1, 12].from_digits(10)</code> は 22）。<code>b &lt; 2</code> は実行時エラー", "from_digits"),
-            ("compress() -> [int]", "座標圧縮。各要素を、配列内の異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列。"
+            ("from_digits(b: int) -> int", "<code>[int]</code> 専用。"
+             "<b>上位の桁が先頭</b>の配列を <code>b</code> 進法（<code>b &gt;= 2</code>）の整数にする", "from_digits",
+             "空配列は 0。各要素の範囲は調べない（<code>[1, 12].from_digits(10)</code> は 22）。"
+             "<code>b &lt; 2</code> は実行時エラー"),
+            ("compress() -> [int]", "座標圧縮。各要素を、配列内の異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列", "compress",
              "元の配列は変わらず、空配列は空。要素型に <code>__lt__</code> と <code>__eq__</code> が必要。"
-             "<code>[int]</code> は基数ソートで O(n)（<code>--backend=asm</code> では O(n log n)）、その他は O(n log n)。Dict は使わない。"
-             "プロパティ（<code>a.compress</code> とも書ける）。順位から元の値を引くには <code>a.sorted.unique</code> か "
-             "<a href=\"compress.html\">Compress</a> を使う", "compress"),
+             "<code>[int]</code> は基数ソートで O(n)（<code>--backend=asm</code> では O(n log n)）、その他は O(n log n)。"
+             "Dict は使わない。プロパティ（<code>a.compress</code> とも書ける）。"
+             "順位から元の値を引くには <code>a.sorted.unique</code> か <a href=\"compress.html\">Compress</a> を使う"),
             ("cumsum() -> [T]", "先頭から + で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要。"
              "プロパティ（<code>a.cumsum</code> とも書ける）", "cumsum"),
             ("scan(f: fn(T, T) -> T) -> [T]", "先頭要素を種に f を左から適用した途中結果の新しい配列。空配列は空", "scan"),
             ("sum() -> T", "全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。"
              "<code>[int]</code>・<code>[inf]</code> の空配列では <code>0</code>（常に定義）。プロパティ（<code>a.sum</code> とも書ける）", "sum"),
-            ("sum(f: fn(T) -> U) -> U", "各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせる。中間配列は作らない（<code>a.sum(_ * _)</code>、<code>a.sum(_.len)</code>）。"
+            ("sum(f: fn(T) -> U) -> U", "各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせる。"
+             "中間配列は作らない（<code>a.sum(_ * _)</code>、<code>a.sum(_.len)</code>）", "sum_fn",
              "<code>U</code> が <code>int</code>・<code>inf</code> なら空配列は <code>0</code>、それ以外（<code>float</code>・<code>str</code>・<code>mint99</code> など）は <code>sum()</code> と同じく実行時エラー。"
-             "<code>int</code> の和は <code>sum()</code> と同じく巻き戻る。<code>U</code> が <code>bool</code> ならコンパイルエラー（個数は <code>count_if</code>）。"
-             "引数が範囲の字面（<code>l..r</code>）か単独の <code>_</code> のときは区間和の範囲と読む", "sum_fn"),
-            ("sum(f: fn(int, T) -> U) -> U", "<code>f(添え字, 要素)</code> の値を足し合わせる（<code>a.sum((i, x) =&gt; i * x)</code>、<code>a.sum(_1 * _2)</code>）。添え字は 0 始まり。"
-             "空配列・<code>bool</code>・巻き戻りの扱いは <code>sum(f)</code> の 1 引数版と同じ", "sum_indexed"),
-            ("sum(l..r) -> int", "<code>[int]</code> 専用の区間和。半開区間 [l, r) の和を返す。初回の呼び出しで累積和のキャッシュを作り、"
-             "以降は O(1)。配列が書き換えられるとキャッシュは自動で無効になり、次回に作り直される。"
+             "<code>int</code> の和は <code>sum()</code> と同じく巻き戻る。"
+             "<code>U</code> が <code>bool</code> ならコンパイルエラー（個数は <code>count_if</code>）。"
+             "引数が範囲の字面（<code>l..r</code>）か単独の <code>_</code> のときは区間和の範囲と読む"),
+            ("sum(f: fn(int, T) -> U) -> U", "<code>f(添え字, 要素)</code> の値を足し合わせる（<code>a.sum((i, x) =&gt; i * x)</code>、<code>a.sum(_1 * _2)</code>）。"
+             "添え字は 0 始まり", "sum_indexed",
+             "空配列・<code>bool</code>・巻き戻りの扱いは <code>sum(f)</code> の 1 引数版と同じ"),
+            ("sum(l..r) -> int", "<code>[int]</code> 専用の区間和。半開区間 [l, r) の和を返す。"
+             "初回の呼び出しで累積和のキャッシュを作り、以降は O(1)", "sum_range",
+             "配列が書き換えられるとキャッシュは自動で無効になり、次回に作り直される。"
              "範囲の扱いはスライスと同じ（負の境界は末尾から数え、範囲外は端に丸め、上限が下限以下なら 0）。"
-             "<code>a.sum(l..=r)</code> や Range 値もそのまま渡せる。<code>[inf]</code> や <code>[str]</code> ではコンパイルエラー", "sum_range"),
+             "<code>a.sum(l..=r)</code> や Range 値もそのまま渡せる。"
+             "<code>[inf]</code> や <code>[str]</code> ではコンパイルエラー"),
             ("min() -> T / max() -> T", "最小・最大の要素。要素型に <code>__lt__</code> が必要。"
-             "空の配列では実行時エラー（「空の配列の min は取れません」「空の配列の max は取れません」）。"
+             "空の配列では実行時エラー（「空の配列の min は取れません」「空の配列の max は取れません」）", "min",
              "debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する。"
-             "<code>min_by</code> / <code>max_by</code> も同様。プロパティ（<code>a.min</code> / <code>a.max</code> とも書ける）", "min"),
-            ("any() -> bool / any(pred: fn(T) -> bool) -> bool / any(pred: fn(int, T) -> bool) -> bool", "真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。空配列は <code>false</code>。0引数版は括弧を省略して <code>a.any</code> とも書ける。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "any"),
-            ("all() -> bool / all(pred: fn(T) -> bool) -> bool / all(pred: fn(int, T) -> bool) -> bool", "全要素が真とみなせるか（または <code>pred</code> を満たすか）を短絡評価で返す。空配列は <code>true</code>。0引数版は括弧を省略して <code>a.all</code> とも書ける。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "all"),
+             "<code>min_by</code> / <code>max_by</code> も同様。"
+             "プロパティ（<code>a.min</code> / <code>a.max</code> とも書ける）"),
+            ("any() -> bool / any(pred: fn(T) -> bool) -> bool / any(pred: fn(int, T) -> bool) -> bool", "真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。"
+             "空配列は <code>false</code>", "any",
+             "0引数版は括弧を省略して <code>a.any</code> とも書ける。"
+             "<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける"),
+            ("all() -> bool / all(pred: fn(T) -> bool) -> bool / all(pred: fn(int, T) -> bool) -> bool", "全要素が真とみなせるか（または <code>pred</code> を満たすか）を短絡評価で返す。"
+             "空配列は <code>true</code>", "all",
+             "0引数版は括弧を省略して <code>a.all</code> とも書ける。"
+             "<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける"),
             ("count(v: T) -> int", "<code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する", "count"),
             ("__contains__(v: T) -> bool", "<code>v</code> と等しい要素があるかどうか"
              "（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する", "in"),
             ("rev", "逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）", "rev"),
-            ("transpose / rotate_cw / rotate_ccw", "2 次元グリッド（<code>[[T]]</code> と <code>[str]</code>）の転置・時計回り 90 度回転・反時計回り 90 度回転を新しい配列で返す（元は変わらない。プロパティとして <code>g.rotate_cw</code> と書く）。"
-             "<code>rotate_cw</code> は <code>g.rev.transpose</code>、<code>rotate_ccw</code> は <code>g.transpose.rev</code> と同じ。空配列は空配列。"
-             "行の長さがそろっていなければ実行時エラー（「行の長さがそろっていません」。debug では位置つき）。h×0 のグリッドの転置は <code>[]</code>。O(h·w)", "transpose"),
+            ("transpose / rotate_cw / rotate_ccw", "2 次元グリッド（<code>[[T]]</code> と <code>[str]</code>）の転置・時計回り 90 度回転・反時計回り 90 度回転を新しい配列で返す（元は変わらない。"
+             "プロパティとして <code>g.rotate_cw</code> と書く）", "transpose",
+             "<code>rotate_cw</code> は <code>g.rev.transpose</code>、<code>rotate_ccw</code> は <code>g.transpose.rev</code> と同じ。"
+             "空配列は空配列。行の長さがそろっていなければ実行時エラー（「行の長さがそろっていません」。debug では位置つき）。"
+             "h×0 のグリッドの転置は <code>[]</code>。O(h·w)"),
             ("sort_by(key: fn(T) -> U)", "キー関数 <code>key</code> の昇順でインプレースに安定ソートする。"
              "<code>key</code> は各要素について先頭から1回だけ評価される。<code>ro</code> の配列には呼べない", "sort_by"),
-            ("sorted_by(key: fn(T) -> U) -> [T]", "キー関数 <code>key</code> の昇順で安定ソートした新しい配列。"
-             "キー型 <code>U</code> は <code>&lt;</code> が使える型（<code>int</code>・<code>inf</code>・<code>str</code>・配列・タプル・"
-             "<code>__lt__</code> を持つクラスなど。<code>bool</code> は不可）。キーの整列は最悪 O(n log n)。"
-             "LLVM の <code>int</code> キーは基数ソートで O(n)", "sorted_by"),
+            ("sorted_by(key: fn(T) -> U) -> [T]", "キー関数 <code>key</code> の昇順で安定ソートした新しい配列", "sorted_by",
+             "キー型 <code>U</code> は <code>&lt;</code> が使える型（<code>int</code>・<code>inf</code>・<code>str</code>・配列・タプル・<code>__lt__</code> を持つクラスなど。"
+             "<code>bool</code> は不可）。キーの整列は最悪 O(n log n)。"
+             "LLVM の <code>int</code> キーは基数ソートで O(n)"),
             ("sort_with(cmp: fn(T, T) -> bool)", "比較関数 <code>cmp(a, b)</code>（<code>a</code> が <code>b</code> より厳密に前なら真。C++ 式）で"
              "インプレースに安定ソートする。<code>ro</code> の配列には呼べない", "sort_with"),
             ("sorted_with(cmp: fn(T, T) -> bool) -> [T]", "比較関数 <code>cmp</code> で安定ソートした新しい配列。最悪 O(n log n)", "sorted_with"),
             ("min_by(key: fn(T) -> U) -> T / max_by(key: fn(T) -> U) -> T", "キー関数の値が最小・最大の要素。同点時は先に現れた要素。"
              "<code>key</code> は各要素について1回だけ評価される。空の配列では <code>min()</code> / <code>max()</code> と同じ実行時エラー", "min_by"),
-            ("map(f: fn(T) -> U) -> [U] / map(f: fn(int, T) -> U) -> [U]", "各要素へ <code>f</code> を適用した結果を元の順で集めた新しい配列。<code>void</code> を返す関数は渡せない。<code>f</code> を 2 引数にすると (添え字, 要素) を受ける（下記）", "map"),
-            ("filter(pred: fn(T) -> bool) -> [T] / filter(pred: fn(int, T) -> bool) -> [T]", "<code>pred</code> を満たす要素だけを元の順で集めた新しい配列。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける（下記）", "filter"),
+            ("map(f: fn(T) -> U) -> [U] / map(f: fn(int, T) -> U) -> [U]", "各要素へ <code>f</code> を適用した結果を元の順で集めた新しい配列。<code>void</code> を返す関数は渡せない。<code>f</code> を 2 引数にすると (添え字, 要素) を受ける（<a href=\"#search-添え字を受ける関数\">下記</a>）", "map"),
+            ("filter(pred: fn(T) -> bool) -> [T] / filter(pred: fn(int, T) -> bool) -> [T]", "<code>pred</code> を満たす要素だけを元の順で集めた新しい配列。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける（<a href=\"#search-添え字を受ける関数\">下記</a>）", "filter"),
             ("count_if(pred: fn(T) -> bool) -> int / count_if(pred: fn(int, T) -> bool) -> int", "<code>pred</code> を満たす要素の個数。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "count_if"),
             ("find_if(pred: fn(T) -> bool) -> int", "<code>pred</code> を満たす最初の要素の0始まりの添字（短絡評価）。見つからなければ <code>-1</code>", "find_if"),
+        ], [
+            ("読み取りと切り出し", ["len", ("getitem", "a[i]"), ("safeindex", "a?[i]"), ("slice", "a[i:j]")], [
+                ("example", {
+                    "title": "基本と負の添え字",
+                    "code": "a = [10, 20, 30]\n<< a.len\n<< a[-1]\n<< a[-3]\na[-1] = 99\n<< a",
+                    "stdout": "3\n30\n10\n10 20 99\n",
+                }),
+                ("example", {
+                    "title": "スライス",
+                    "code": "a = [10, 20, 30, 40]\n<< a[1:3]\n<< a[-2:]\n<< a[3:2].len",
+                    "stdout": "20 30\n30 40\n0\n",
+                }),
+            ]),
+            ("追加と削除", ["append", ("iadd", "a += b"), "pop"], [
+                ("warn", "<code>a.pop()</code> は括弧を省略できません。空の配列の <code>pop()</code> は実行時エラーです。"),
+                ("example", {
+                    "title": "pop と区間和",
+                    "code": "a = [1, 2, 3, 4]\nx = a.pop()\n<< x\n<< a\n<< a.sum(1..3)\na[0] = 10\n<< a.sum(0..3)\n<< a.sum(1..=2)",
+                    "stdout": "4\n1 2 3\n5\n15\n5\n",
+                }),
+            ]),
+            ("演算子と特殊メソッド", [("add", "a + b"), ("mul", "a * n"), ("eq", "a == b"), ("lt", "a < b"),
+                                      ("hash", "__hash__"), ("str", "__str__")], [
+                ("p", "条件に配列を書くと「空でなければ真」で判定されます（<code>__bool__</code>）。"
+                      "配列には <code>__hash__</code> がありますが、書き換え可能なため、辞書のキーにした後で中身を変えると"
+                      "そのエントリは引けなくなります。"),
+                ("example", {
+                    "title": "連結・繰り返し・逆順",
+                    "code": "<< [1, 2] + [3]\n<< [0] * 3\n<< [1, 2, 3].rev",
+                    "stdout": "1 2 3\n0 0 0\n3 2 1\n",
+                }),
+                ("example", {
+                    "title": "辞書順の比較",
+                    "code": "<< [1, 2] < [1, 3]\n<< [3] > [1, 2]\n<< [1, 2] < [1, 2, 0]\n<< [[2, 1], [1, 5]].sorted()",
+                    "stdout": "true\ntrue\ntrue\n1 5\n2 1\n",
+                }),
+            ]),
+            ("集約", ["sum", ("sum_fn", "sum(f)"), ("sum_indexed", "sum((i, x))"), ("sum_range", "sum(l..r)"),
+                      ("min", "min / max"), ("min_by", "min_by / max_by"), "count", "count_if",
+                      "cumsum", "scan"], [
+                ("example", {
+                    "title": "sort / sum / min / max / count",
+                    "code": "a = [5, 2, 9, 1, 7]\n<< a.sum()\n<< a.min()\n<< a.max()\n<< a.count(2)\na.sort()\n<< a\nb = [3, 1, 2]\n<< b.sorted()\n<< b",
+                    "stdout": "24\n1\n9\n1\n1 2 5 7 9\n1 2 3\n3 1 2\n",
+                }),
+                ("example", {
+                    "title": "関数を渡す sum",
+                    "code": (
+                        "a = [1, 2, 3, 4]\n"
+                        "<< a.sum(_ * _)\n"
+                        "<< a.filter(_ % 2 == 0).sum(x => x * 10)\n"
+                        "<< [\"ab\", \"cde\"].sum(_.len)\n"
+                        "def half(x: int) -> float:\n"
+                        "    return x / 2.0\n"
+                        "<< a.sum(half)\n"
+                        "e: [int] = []\n"
+                        "<< e.sum(_ * _)"
+                    ),
+                    "stdout": "30\n60\n5\n5\n0\n",
+                }),
+            ]),
+            ("検索と判定", [("in", "v in a"), "find_if", "any", "all"], [
+                ("example", {
+                    "title": "any / all（メソッドチェーン・空配列）",
+                    "code": (
+                        "a = [0, 2, 0]\n"
+                        "print(a.any(), a.all())\n"
+                        "print([true, false].any(), [true, true].all())\n"
+                        "print([\"\", \"hi\"].any(), [\"a\", \"\"].all())\n"
+                        "e: [int] = []\n"
+                        "print(e.any(), e.all())\n"
+                        "print([].any(), [].all())\n"
+                        "print(a.any, a.all)\n"
+                        "print(a.map(_ + 1).all())\n"
+                        "print([1, 2, 5].any(_ > 3), [1, 2, 5].all(_ > 0))"
+                    ),
+                    "stdout": "true false\ntrue true\ntrue false\nfalse true\nfalse true\ntrue false\ntrue\ntrue true\n",
+                }),
+            ]),
+            ("並べ替え", ["sort", "sorted", "sort_by", "sorted_by", "sort_with", "sorted_with", "rev",
+                        "next_perm", "prev_perm"], [
+                ("warn", "<code>sort()</code> は安定ソートではありません。"
+                         "<code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> は安定ソートです。"),
+                ("example", {
+                    "title": "関数を受け取るメソッド",
+                    "code": (
+                        "w = [\"banana\", \"fig\", \"apple\", \"kiwi\"]\n"
+                        "<< w.sorted_by(s => (s.len, s))\n"
+                        "<< w.min_by(_.len)\n"
+                        "<< w.max_by(_.len)\n"
+                        "a = [3, 1, 4, 1, 5]\n"
+                        "<< a.sorted_with(_1 > _2)\n"
+                        "<< a.filter(_ % 2 == 1).map(_ * 10)\n"
+                        "<< a.count_if(_ > 2)\n"
+                        "<< a.find_if(_ > 3)\n"
+                        "<< a.find_if(_ > 10)"
+                    ),
+                    "stdout": "fig kiwi apple banana\nfig\nbanana\n5 4 3 1 1\n30 10 10 50\n3\n2\n-1\n",
+                }),
+            ]),
+            ("変換", ["map", "filter", "unique", "compress", ("transpose", "transpose / rotate"),
+                     "perms", "from_digits"], [
+                ("example", {
+                    "title": "unique と座標圧縮",
+                    "code": "a = [30, 10, 30, 20]\n<< a.unique\n<< a.compress\n<< a.sorted.unique\n<< a",
+                    "stdout": "30 10 20\n2 0 2 1\n10 20 30\n30 10 30 20\n",
+                }),
+                ("example", {
+                    "title": "転置と回転",
+                    "code": "g = [[1, 2, 3], [4, 5, 6]]\n<< g.transpose\n<< g.rotate_cw\n<< g.rotate_ccw\ns = [\"ab#\", \"...\"]\nfor r in s.rotate_cw:\n    << r",
+                    "stdout": "1 4\n2 5\n3 6\n4 1\n5 2\n6 3\n3 6\n2 5\n1 4\n.a\n.b\n.#\n",
+                }),
+            ]),
         ]),
         ("h2", "添え字を受ける関数"),
         ("p", "<code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>sum</code> には、"
-              "要素だけを受ける関数のほかに、<code>(添え字, 要素)</code> を受ける 2 引数の関数を渡せます。添え字は 0 始まりの <code>int</code> です。"
-              "2 引数のラムダ <code>(i, x) =&gt; ...</code>、複数文の <code>(i, x) =&gt;:</code>、関数名や関数型の値が使え、引数の型は推論されます。"
-              "プレースホルダは番号の最大が引数の個数になり、<code>_1</code> が添え字、<code>_2</code> が要素です。"
-              "<code>_</code> や <code>_1</code> だけの式は 1 引数なので <code>_1</code> は要素を指します（添え字だけを使うなら <code>(i, x) =&gt; i</code> と書きます）。"
-              "<code>filter</code> の後ろの <code>map</code> などが受ける添え字は、絞り込んだ後の配列での位置です。"),
-        ("h2", "添え字の範囲"),
-        ("p", "通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から "
-              "<code>n - 1</code> までです。負の添え字は末尾から数え（<code>a[-1]</code> は最後の要素、"
-              "<code>a[-n]</code> は先頭の要素）、読み書きのどちらでも同じです。"
-              "範囲外の添え字はエラーになります（添え字と長さがともに定数ならコンパイル時、それ以外は実行時）。"
-              "長さ 0 の配列では全ての添え字が範囲外です。何周も回す繰り返しが要る場合は "
-              "<code>a[i % a.len]</code> と明示的に書いてください。"
-              "入れ子の配列では段ごとに判定され、座標添え字 <code>a[p]</code> も成分ごとに判定されます。"
-              "範囲外を値として判定したい場合は安全添え字を使ってください。<code>str</code> の添え字も同じ規則です。"),
-        ("h2", "安全添え字"),
-        ("p", "<code>a?[i][j]...</code> は範囲チェックつきの読み取りです。対象の直後に <code>?</code> を1回だけ置き、"
-              "後ろに通常の添え字の連鎖を続けます。単独で書くと「連鎖の全段とも範囲内か」を表す <code>bool</code> になり、"
-              "比較の直接の被演算子として書くと、どこかの段で範囲外なら比較全体が <code>false</code>"
-              "（<code>!=</code> でも <code>false</code>）になります。対象と各添え字はちょうど1回だけ評価され、"
-              "範囲チェックは浅い段から順に短絡します。対象にできるのは配列と <code>str</code> だけで、"
-              "代入先には使えず、連鎖比較の中でも使えません（どちらもコンパイルエラー）。"),
-        ("h2", "append と値セマンティクス"),
-        ("p", "<code>append</code> は prelude のメソッドではなく、コンパイラが処理する組み込み操作です"
-              "（メソッドでは呼び出し元の変数を付け替えられないため）。対象にできるのは、変数・フィールド・"
-              "配列の要素など、スロットを持つ場所だけです（<code>(a + b).append(x)</code> のような一時値への append はエラー）。"
-              "配列は値なので、append の効果は対象のスロットそのものにだけ及びます。他の変数が同じ配列を持っていることはなく、"
-              "引数として渡した先での append も呼び出し元には伝わりません。内部では容量を持ち、容量を超える append では"
-              "新しいブロックへ移して対象だけが付け替わります。"),
-        ("h2", "配列の += と計算量"),
-        ("p", "<code>a += b</code> の結果は <code>a = a + b</code> と同じで、<code>b</code> の要素は <code>a</code> の値とは独立です。"
-              "実行時は全体を作り直さず、<code>a</code> の容量を倍々に広げながら末尾へ直接足すので、償却 O(<code>b.len</code>) です"
-              "（要素が配列などの値なら、足す分の深いコピーを含みます）。<code>a</code> には変数、<code>rw</code> 引数、"
-              "<code>g[i]</code>、クラスや value class のフィールド、配列を回るループ変数が書けます。"
-              "<code>a += a</code> のように同じ配列を右辺に書いても、足すのは追記前の要素です。"),
-        ("p", "次の場合は全体を作り直すので O(<code>a.len + b.len</code>) です。"),
-        ("ul", [
-            "右辺の評価が <code>a</code> を書き換えうる（<code>g[0] += f()</code> の <code>f</code> が <code>g</code> を伸ばすなど）",
-            "<code>a</code> を反復している最中（反復は追記前の要素を回ります）",
-            "<code>Dict</code> の値（<code>d[k] += b</code>）",
-            "ループ変数で、本体が反復対象そのものを参照する、<code>return</code> で抜ける、"
-            "またはグローバルや引数の配列を回る本体が自作の関数を呼ぶ（途中の値を観測できるため、各反復で要素へ書き戻します）",
-        ]),
-        ("p", "<code>a = a + b</code> と書いた場合は、常に新しい配列を作ります。"),
-        ("p", "条件に配列を書くと「空でなければ真」で判定されます（<code>__bool__</code>）。"
-              "配列には <code>__hash__</code> がありますが、書き換え可能なため、辞書のキーにした後で中身を変えると"
-              "そのエントリは引けなくなります。"),
-        ("example", {
-            "title": "基本と負の添え字",
-            "code": "a = [10, 20, 30]\n<< a.len\n<< a[-1]\n<< a[-3]\na[-1] = 99\n<< a",
-            "stdout": "3\n30\n10\n10 20 99\n",
-        }),
-        ("example", {
-            "title": "安全添え字",
-            "code": "a = [10, 20, 30]\n<< a?[1]\n<< a?[3]\n<< a?[1] == 20\n<< a?[5] != 20",
-            "stdout": "true\nfalse\ntrue\nfalse\n",
-        }),
-        ("example", {
-            "title": "スライス",
-            "code": "a = [10, 20, 30, 40]\n<< a[1:3]\n<< a[-2:]\n<< a[3:2].len",
-            "stdout": "20 30\n30 40\n0\n",
-        }),
-        ("example", {
-            "title": "append と値セマンティクス",
-            "code": "a = [1, 2, 3]\nr = a.append(4)\n<< a\n<< r\nb = a\na.append(5)\n<< a.len\n<< b.len\ne: [int] = []\nfor i in 20:\n    e.append(i)\n<< e.len",
-            "stdout": "1 2 3 4\n4\n5\n4\n20\n",
-        }),
-        ("example", {
-            "title": "配列の += は右辺の要素を末尾へ足す",
-            "code": "a = [[1], [2]]\nb = a\na += a\na[0] += [9]\n<< a\n<< b",
-            "stdout": "1 9\n2\n1\n2\n1\n2\n",
-        }),
-        ("example", {
-            "title": "unique と座標圧縮",
-            "code": "a = [30, 10, 30, 20]\n<< a.unique\n<< a.compress\n<< a.sorted.unique\n<< a",
-            "stdout": "30 10 20\n2 0 2 1\n10 20 30\n30 10 30 20\n",
-        }),
-        ("example", {
-            "title": "sort / sum / min / max / count",
-            "code": "a = [5, 2, 9, 1, 7]\n<< a.sum()\n<< a.min()\n<< a.max()\n<< a.count(2)\na.sort()\n<< a\nb = [3, 1, 2]\n<< b.sorted()\n<< b",
-            "stdout": "24\n1\n9\n1\n1 2 5 7 9\n1 2 3\n3 1 2\n",
-        }),
-        ("example", {
-            "title": "関数を渡す sum",
-            "code": (
-                "a = [1, 2, 3, 4]\n"
-                "<< a.sum(_ * _)\n"
-                "<< a.filter(_ % 2 == 0).sum(x => x * 10)\n"
-                "<< [\"ab\", \"cde\"].sum(_.len)\n"
-                "def half(x: int) -> float:\n"
-                "    return x / 2.0\n"
-                "<< a.sum(half)\n"
-                "e: [int] = []\n"
-                "<< e.sum(_ * _)"
-            ),
-            "stdout": "30\n60\n5\n5\n0\n",
-        }),
+              "<code>(添え字, 要素)</code> を受ける 2 引数の関数も渡せます。添え字は 0 始まりの <code>int</code> です。"),
+        ("warn", "<code>_</code> や <code>_1</code> だけの式は 1 引数なので <code>_1</code> は要素を指します"
+                 "（添え字だけを使うなら <code>(i, x) =&gt; i</code> と書きます）。"),
         ("example", {
             "title": "添え字を受ける関数",
             "code": (
@@ -539,83 +640,119 @@ PAGES = [
             ),
             "stdout": "5 8 9\n0 2 16 3 36\n4\n57\n5 108 209\n",
         }),
+        ("fine", "細則: 渡せる関数の形と添え字の数え方", [
+            ("ul", [
+                "要素だけを受ける関数のほかに渡せる形です。2 引数のラムダ <code>(i, x) =&gt; ...</code>、複数文の <code>(i, x) =&gt;:</code>、"
+                "関数名や関数型の値が使え、引数の型は推論されます",
+                "プレースホルダは番号の最大が引数の個数になり、<code>_1</code> が添え字、<code>_2</code> が要素です",
+                "<code>filter</code> の後ろの <code>map</code> などが受ける添え字は、絞り込んだ後の配列での位置です",
+            ]),
+        ]),
+        ("h2", "添え字の範囲"),
+        ("p", "<code>a[i]</code> で使える添え字は、長さ <code>n</code> に対して <code>-n</code> から <code>n - 1</code> までです。"
+              "<code>a[-1]</code> は最後の要素で、読み書きのどちらでも同じです。"),
+        ("warn", "範囲外の添え字はエラーです。何周も回す繰り返しが要る場合は <code>a[i % a.len]</code> と明示的に書き、"
+                 "範囲外を値として判定したい場合は<a href=\"#search-安全添え字\">安全添え字</a>を使ってください。"),
+        ("fine", "細則: 判定の時点・入れ子・str", [
+            ("ul", [
+                "負の添え字は末尾から数えます（<code>a[-n]</code> は先頭の要素）",
+                "範囲外は、添え字と長さがともに定数ならコンパイル時、それ以外は実行時のエラーです",
+                "長さ 0 の配列では全ての添え字が範囲外です",
+                "入れ子の配列では段ごとに判定され、座標添え字 <code>a[p]</code> も成分ごとに判定されます",
+                "<code>str</code> の添え字も同じ規則です",
+            ]),
+        ]),
+        ("h2", "安全添え字"),
+        ("p", "<code>a?[i][j]...</code> は範囲チェックつきの読み取りです。単独で書くと「連鎖の全段とも範囲内か」を表す "
+              "<code>bool</code> になります。"),
+        ("warn", "比較の直接の被演算子として書くと、どこかの段で範囲外なら比較全体が <code>false</code> になります"
+                 "（<code>!=</code> でも <code>false</code>）。"),
         ("example", {
-            "title": "pop と区間和",
-            "code": "a = [1, 2, 3, 4]\nx = a.pop()\n<< x\n<< a\n<< a.sum(1..3)\na[0] = 10\n<< a.sum(0..3)\n<< a.sum(1..=2)",
-            "stdout": "4\n1 2 3\n5\n15\n5\n",
+            "title": "安全添え字",
+            "code": "a = [10, 20, 30]\n<< a?[1]\n<< a?[3]\n<< a?[1] == 20\n<< a?[5] != 20",
+            "stdout": "true\nfalse\ntrue\nfalse\n",
         }),
+        ("fine", "細則: 書き方・評価の順序・使えない場所", [
+            ("ul", [
+                "対象の直後に <code>?</code> を1回だけ置き、後ろに通常の添え字の連鎖を続けます",
+                "対象と各添え字はちょうど1回だけ評価され、範囲チェックは浅い段から順に短絡します",
+                "対象にできるのは配列と <code>str</code> だけです",
+                "代入先には使えず、連鎖比較の中でも使えません（どちらもコンパイルエラー）",
+            ]),
+        ]),
+        ("h2", "append と値セマンティクス"),
+        ("p", "配列は値なので、<code>a.append(v)</code> の効果は <code>a</code> のスロットそのものにだけ及びます。"
+              "他の変数が同じ配列を持っていることはなく、引数として渡した先での append も呼び出し元には伝わりません。"),
         ("example", {
-            "title": "関数を受け取るメソッド",
-            "code": (
-                "w = [\"banana\", \"fig\", \"apple\", \"kiwi\"]\n"
-                "<< w.sorted_by(s => (s.len, s))\n"
-                "<< w.min_by(_.len)\n"
-                "<< w.max_by(_.len)\n"
-                "a = [3, 1, 4, 1, 5]\n"
-                "<< a.sorted_with(_1 > _2)\n"
-                "<< a.filter(_ % 2 == 1).map(_ * 10)\n"
-                "<< a.count_if(_ > 2)\n"
-                "<< a.find_if(_ > 3)\n"
-                "<< a.find_if(_ > 10)"
-            ),
-            "stdout": "fig kiwi apple banana\nfig\nbanana\n5 4 3 1 1\n30 10 10 50\n3\n2\n-1\n",
+            "title": "append と値セマンティクス",
+            "code": "a = [1, 2, 3]\nr = a.append(4)\n<< a\n<< r\nb = a\na.append(5)\n<< a.len\n<< b.len\ne: [int] = []\nfor i in 20:\n    e.append(i)\n<< e.len",
+            "stdout": "1 2 3 4\n4\n5\n4\n20\n",
         }),
+        ("fine", "細則: 組み込み操作・対象にできる場所・容量", [
+            ("ul", [
+                "<code>append</code> は prelude のメソッドではなく、コンパイラが処理する組み込み操作です"
+                "（メソッドでは呼び出し元の変数を付け替えられないため）",
+                "対象にできるのは、変数・フィールド・配列の要素など、スロットを持つ場所だけです"
+                "（<code>(a + b).append(x)</code> のような一時値への append はエラー）",
+                "内部では容量を持ち、容量を超える append では新しいブロックへ移して対象だけが付け替わります",
+            ]),
+        ]),
+        ("h2", "配列の += と計算量"),
+        ("p", "<code>a += b</code> の結果は <code>a = a + b</code> と同じですが、全体を作り直さず末尾へ直接足すので、"
+              "ふつうは償却 O(<code>b.len</code>) です。"),
+        ("warn", "<code>a = a + b</code> と書いた場合は、常に新しい配列を作ります。"),
         ("example", {
-            "title": "any / all（メソッドチェーン・空配列）",
-            "code": (
-                "a = [0, 2, 0]\n"
-                "print(a.any(), a.all())\n"
-                "print([true, false].any(), [true, true].all())\n"
-                "print([\"\", \"hi\"].any(), [\"a\", \"\"].all())\n"
-                "e: [int] = []\n"
-                "print(e.any(), e.all())\n"
-                "print([].any(), [].all())\n"
-                "print(a.any, a.all)\n"
-                "print(a.map(_ + 1).all())\n"
-                "print([1, 2, 5].any(_ > 3), [1, 2, 5].all(_ > 0))"
-            ),
-            "stdout": "true false\ntrue true\ntrue false\nfalse true\nfalse true\ntrue false\ntrue\ntrue true\n",
+            "title": "配列の += は右辺の要素を末尾へ足す",
+            "code": "a = [[1], [2]]\nb = a\na += a\na[0] += [9]\n<< a\n<< b",
+            "stdout": "1 9\n2\n1\n2\n1\n2\n",
         }),
-        ("example", {
-            "title": "連結・繰り返し・逆順",
-            "code": "<< [1, 2] + [3]\n<< [0] * 3\n<< [1, 2, 3].rev",
-            "stdout": "1 2 3\n0 0 0\n3 2 1\n",
-        }),
-        ("example", {
-            "title": "転置と回転",
-            "code": "g = [[1, 2, 3], [4, 5, 6]]\n<< g.transpose\n<< g.rotate_cw\n<< g.rotate_ccw\ns = [\"ab#\", \"...\"]\nfor r in s.rotate_cw:\n    << r",
-            "stdout": "1 4\n2 5\n3 6\n4 1\n5 2\n6 3\n3 6\n2 5\n1 4\n.a\n.b\n.#\n",
-        }),
-        ("example", {
-            "title": "辞書順の比較",
-            "code": "<< [1, 2] < [1, 3]\n<< [3] > [1, 2]\n<< [1, 2] < [1, 2, 0]\n<< [[2, 1], [1, 5]].sorted()",
-            "stdout": "true\ntrue\ntrue\n1 5\n2 1\n",
-        }),
+        ("fine", "細則: 独立性と、全体を作り直す場合", [
+            ("p", "<code>b</code> の要素は <code>a</code> の値とは独立です。<code>a</code> の容量を倍々に広げながら足します"
+                  "（要素が配列などの値なら、足す分の深いコピーを含みます）。<code>a</code> には変数、<code>rw</code> 引数、"
+                  "<code>g[i]</code>、クラスや value class のフィールド、配列を回るループ変数が書けます。"
+                  "<code>a += a</code> のように同じ配列を右辺に書いても、足すのは追記前の要素です。"),
+            ("p", "次の場合は全体を作り直すので O(<code>a.len + b.len</code>) です。"),
+            ("ul", [
+                "右辺の評価が <code>a</code> を書き換えうる（<code>g[0] += f()</code> の <code>f</code> が <code>g</code> を伸ばすなど）",
+                "<code>a</code> を反復している最中（反復は追記前の要素を回ります）",
+                "<code>Dict</code> の値（<code>d[k] += b</code>）",
+                "ループ変数で、本体が反復対象そのものを参照する、<code>return</code> で抜ける、"
+                "またはグローバルや引数の配列を回る本体が自作の関数を呼ぶ（途中の値を観測できるため、各反復で要素へ書き戻します）",
+            ]),
+        ]),
         ("h2", "zip — 並行反復"),
         ("p", "<code>x,y@a,b:</code> と <code>for x, y in zip(a, b):</code> は、同じ位置の要素を束縛し、"
-              "いずれかの対象が尽きた時点で終了します。対象は配列または文字列で、2個以上を指定します。"
-              "対象の式は左から右へ1回ずつ評価します。各対象につきループ変数を1つ書き、"
-              "不要な要素には <code>_</code> が使えます。"),
-        ("p", "各要素の借用・コピー・書き戻しは個別に反復した場合と同じです。"
-              "<code>!</code>（<code>break</code>）や <code>^</code>（<code>continue</code>）の直前にも"
-              "ループ変数への代入を書き戻します。<code>zip</code> は <code>for</code> の反復対象に書く糖衣です。"
-              "<code>.enum</code> 糖衣と組み合わせることはできません。"),
+              "いずれかの対象が尽きた時点で終了します。"),
         ("example", {
             "title": "配列を並行に回して書き戻す",
             "code": "a = [1, 2, 3]\nb = [10, 20]\nfor x, y in zip(a, b):\n    x += y\n<< a",
             "stdout": "11 22 3\n",
         }),
+        ("fine", "細則: 対象の条件と書き戻し", [
+            ("ul", [
+                "対象は配列または文字列で、2個以上を指定します。対象の式は左から右へ1回ずつ評価します",
+                "各対象につきループ変数を1つ書き、不要な要素には <code>_</code> が使えます",
+                "各要素の借用・コピー・書き戻しは個別に反復した場合と同じです。<code>!</code>（<code>break</code>）や "
+                "<code>^</code>（<code>continue</code>）の直前にもループ変数への代入を書き戻します",
+                "<code>zip</code> は <code>for</code> の反復対象に書く糖衣です。<code>.enum</code> 糖衣と組み合わせることはできません",
+            ]),
+        ]),
         ("h2", "ArrayIter — 配列の反復子"),
-        ("p", "<code>a.__iter__()</code> が返す反復子で、<code>Deque</code> の反復にも使われます。"
-              "ただし <code>for</code> の対象が変数・フィールド・添え字で辿れる配列のときは、反復子を介さず元の配列"
-              "そのものを回ります（借用モード）。その場合、ループ変数への代入は元の配列へ書き戻され、要素経由の"
-              "書き換えも届き、容量内の <code>append</code> は反復にも増えます。<code>ArrayIter</code> 自体は受け取った"
-              "時点のスナップショットを回るため、一時値の配列の反復では書き戻しはスナップショットに効きます。"),
+        ("p", "<code>for</code> の対象が変数・フィールド・添え字で辿れる配列のときは、反復子を介さず元の配列そのものを回ります"
+              "（借用モード）。ループ変数への代入は元の配列へ書き戻されます。"),
         ("example", {
             "title": "反復と書き戻し（借用モード）",
             "code": "a = [1, 2, 3]\ns = 0\nfor x in a:\n    x = x * 10\n    s = s + x\n<< s\n<< a",
             "stdout": "60\n10 20 30\n",
         }),
+        ("fine", "細則: ArrayIter と借用モード", [
+            ("ul", [
+                "<code>a.__iter__()</code> が返す反復子で、<code>Deque</code> の反復にも使われます",
+                "借用モードでは、要素経由の書き換えも元の配列に届き、容量内の <code>append</code> は反復にも増えます",
+                "<code>ArrayIter</code> 自体は受け取った時点のスナップショットを回るため、"
+                "一時値の配列の反復では書き戻しはスナップショットに効きます",
+            ]),
+        ]),
     ],
     "sugar": [
         ("安全添え字 a?[i][j]（糖衣集 §04）", "../sugar.html#sugar-safe-index"),
@@ -1097,6 +1234,13 @@ PAGES = [
             ("get(i: int) -> int", "位置 <code>i</code> の要素を返す。<code>t[i]</code> とも書ける。O(log n)", "get"),
             ("set(i: int, x: int)", "位置 <code>i</code> の要素を <code>x</code> にする。<code>t[i] = x</code> とも書ける（<code>t[i] += x</code> も可）。O(log n)", "set"),
             ("len", "要素数（プロパティとして <code>t.len</code> と書く）", "len"),
+        ], [
+            ("作成と長さ", [("init", "SegTreeBeats(n)"), ("init_array", "SegTreeBeats(a)"), "len"]),
+            ("区間更新", ["chmin", ("chmin_range", "chmin(r)"), "chmax", ("chmax_range", "chmax(r)"),
+                          "add", ("add_range", "add(r)"), "assign", ("assign_range", "assign(r)")]),
+            ("区間と全体の取得", ["sum", ("sum_range", "sum(r)"), "min", ("min_range", "min(r)"),
+                                  "max", ("max_range", "max(r)"), "all_sum", "all_min", "all_max"]),
+            ("1 点の読み書き", ["get", "set"]),
         ]),
         ("h2", "注意"),
         ("ul", [
@@ -1711,10 +1855,12 @@ PAGES = [
             ("hi", "終端値（フィールド）", "hi"),
             ("incl", "終端を含むなら 1、含まないなら 0（フィールド）", "incl"),
             ("rev", "向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）", "rev"),
-            ("step(k)", "正の整数 <code>k</code> おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー"
-             "（<code>エラー: Range.step の幅は正の整数でなければなりません</code>。debug では標準ライブラリ内の位置と呼び出し元が付く）", "step"),
-            ("to_array -> [int]", "範囲の整数を <code>for</code> で回る順に並べた新しい配列を返す。空の範囲は空配列。<code>.rev</code> と "
-             "<code>.step(k)</code> にも従う。要素数を先に求めて 1 回で確保する。プロパティ（<code>(0..n).to_array</code> と書く）", "to_array"),
+            ("step(k)", "正の整数 <code>k</code> おきにたどる範囲を返す", "step",
+             "定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー（<code>エラー: Range.step の幅は正の整数でなければなりません</code>。"
+             "debug では標準ライブラリ内の位置と呼び出し元が付く）"),
+            ("to_array -> [int]", "範囲の整数を <code>for</code> で回る順に並べた新しい配列を返す", "to_array",
+             "空の範囲は空配列。<code>.rev</code> と <code>.step(k)</code> にも従う。"
+             "要素数を先に求めて 1 回で確保する。プロパティ（<code>(0..n).to_array</code> と書く）"),
         ]),
         ("h2", "注意"),
         ("ul", [

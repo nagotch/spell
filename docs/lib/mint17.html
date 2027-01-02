@@ -29,10 +29,11 @@
     <a href="https://github.com/nagotch/spell">GitHub</a>
   </nav>
 </header>
-<div class="layout">
+<div class="layout lib-layout">
 <aside class="side">
-  <p class="side-h">基本の型</p>
-  <ul class="side-list">
+  <details class="side-group" open>
+    <summary class="side-h">基本の型</summary>
+    <ul class="side-list">
     <li><a href="str.html">str</a></li>
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
@@ -42,9 +43,11 @@
     <li><a href="mint17.html" class="here">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
     <li><a href="option.html">Option&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">コレクション</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">コレクション</summary>
+    <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
@@ -56,33 +59,41 @@
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">座標と範囲</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">座標と範囲</summary>
+    <ul class="side-list">
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
     <li><a href="iota.html">iota</a></li>
     <li><a href="dir4.html">DIR4 / DIR8</a></li>
-  </ul>
-  <p class="side-h">数学と探索</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">数学と探索</summary>
+    <ul class="side-list">
     <li><a href="perms.html">perms</a></li>
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
-  </ul>
-  <p class="side-h">組み込み</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">組み込み</summary>
+    <ul class="side-list">
     <li><a href="print.html">print</a></li>
     <li><a href="eprint.html">eprint</a></li>
     <li><a href="exit.html">exit</a></li>
     <li><a href="min.html">min</a></li>
     <li><a href="max.html">max</a></li>
     <li><a href="abs.html">abs</a></li>
-  </ul>
-  <p class="side-h">入力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">入力</summary>
+    <ul class="side-list">
     <li><a href="read_int.html">read_int</a></li>
     <li><a href="read_ints.html">read_ints</a></li>
     <li><a href="read_ints2.html">read_ints2</a></li>
@@ -91,26 +102,34 @@
     <li><a href="read_tokens.html">read_tokens</a></li>
     <li><a href="read_line.html">read_line</a></li>
     <li><a href="read_str.html">read_str</a></li>
-  </ul>
-  <p class="side-h">出力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">出力</summary>
+    <ul class="side-list">
     <li><a href="print_int.html">print_int</a></li>
     <li><a href="print_str.html">print_str</a></li>
     <li><a href="print_yn.html">print_yn</a></li>
-  </ul>
-  <p class="side-h">引数とファイル</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">引数とファイル</summary>
+    <ul class="side-list">
     <li><a href="filedata.html">FileData</a></li>
     <li><a href="args.html">args</a></li>
     <li><a href="read_file.html">read_file</a></li>
     <li><a href="write_file.html">write_file</a></li>
-  </ul>
-  <p class="side-h">文字</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">文字</summary>
+    <ul class="side-list">
     <li><a href="chr.html">chr</a></li>
-  </ul>
-  <p class="side-h">初期値ファクトリ</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">初期値ファクトリ</summary>
+    <ul class="side-list">
     <li><a href="zero_mint99.html">zero_mint99</a></li>
     <li><a href="zero_mint17.html">zero_mint17</a></li>
     <li><a href="zero_frac.html">zero_frac</a></li>
@@ -122,9 +141,11 @@
     <li><a href="zero_array.html">zero_array</a></li>
     <li><a href="zero_inf.html">zero_inf</a></li>
     <li><a href="zero_float.html">zero_float</a></li>
-  </ul>
-  <p class="side-h">ドキュメント</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">ドキュメント</summary>
+    <ul class="side-list">
     <li><a href="../index.html">概要</a></li>
     <li><a href="../guide.html">言語ツアー</a></li>
     <li><a href="../reference.html">リファレンス</a></li>
@@ -133,10 +154,11 @@
     <li><a href="../sugar.html">糖衣集</a></li>
     <li><a href="../method-chain.html">チェーン集</a></li>
     <li><a href="../editor.html">エディタ連携</a></li>
-  </ul>
+    </ul>
+  </details>
 </aside>
 <main class="main">
-<p class="eyebrow">ライブラリ — クラス</p>
+<p class="eyebrow"><a href="index.html">ライブラリ</a> — <a href="index.html#search-基本の型">基本の型</a> — クラス</p>
 <h1 class="page" id="search-mint17">mint17</h1>
 <p class="lede">法 1000000007 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</p>
 <p class="see">言語仕様: <a href="../reference.html#search-mint99-mint17-frac-剰余と有理数">リファレンス §11 剰余と有理数</a></p>
@@ -152,9 +174,9 @@
   <tr id="m-init"><td><code>mint17(x: int)</code></td><td>コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します</td></tr>
   <tr id="m-val"><td><code>val() -&gt; int</code></td><td>保持している値（0 以上 法 未満）を <code>int</code> で返します。プロパティ（<code>x.val</code> とも書ける）</td></tr>
   <tr id="m-inv"><td><code>inv() -&gt; mint17</code></td><td>逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります。プロパティ（<code>x.inv</code> とも書ける）</td></tr>
-  <tr id="m-ops"><td><code>__add__ / __sub__ / __mul__ / __div__</code></td><td>四則演算。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー</td></tr>
+  <tr id="m-ops"><td><code>__add__</code><br><code>__sub__</code><br><code>__mul__</code><br><code>__div__</code></td><td>四則演算。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー</td></tr>
   <tr id="m-pow"><td><code>__pow__(n: int)</code></td><td>累乗（二分累乗）。負の指数は逆元の累乗になります</td></tr>
-  <tr id="m-eq"><td><code>__eq__ / __ne__</code></td><td>等号比較。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）。<code>value class</code> の自動生成により <code>mint17</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます</td></tr>
+  <tr id="m-eq"><td><code>__eq__</code><br><code>__ne__</code></td><td>等号比較。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）。<code>value class</code> の自動生成により <code>mint17</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます</td></tr>
   <tr id="m-bool"><td><code>__bool__()</code></td><td>値が 0 以外なら真（<code>if</code> などの条件に書ける）</td></tr>
 </table>
 <figure class="code">
