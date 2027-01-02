@@ -2413,15 +2413,17 @@ print(y, q.to_array())</pre>
   <tr><td><code>len</code> / <code>__bool__</code></td><td>要素数／空でなければ真</td></tr>
 </table>
 
-<h3 id="search-segtree-lazysegtree-dsu">SegTree / LazySegTree / DSU</h3>
+<h3 id="search-segtree-lazysegtree-dsu">SegTree / LazySegTree / SegTreeBeats / DSU</h3>
 <p>
   いずれも通常の <code>class</code>（参照クラス）で、<code>private</code> のフィールドを持ちます。添字・区間の範囲外アクセスは検査されません
-  （<code>DSU</code> は配列の添え字エラーになる範囲もあります）。詳しい仕様は各ページを参照してください。
+  （<code>DSU</code> は配列の添え字エラーになる範囲もあります。<code>SegTreeBeats</code> は区間のはみ出した部分を無視し、
+  1 点の添字の範囲外を実行時エラー「エラー: SegTreeBeats の添え字が範囲外です」にします）。詳しい仕様は各ページを参照してください。
 </p>
 <table>
   <tr><th>型</th><th>内容</th></tr>
   <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td><code>SegTree(n, e, op)</code> / <code>SegTree(a, e, op)</code> で構築。<code>set(i, x)</code> / <code>get(i)</code>（<code>t[i] = x</code> / <code>t[i]</code> とも書ける。負の添字は末尾から数えないので使えない）/ <code>prod(l, r)</code>（半開区間）/ <code>all_prod</code> / <code>max_right(l, pred)</code> / <code>min_left(r, pred)</code>。点更新と区間積が O(log n)</td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>作用の単位元・適用・合成を渡して構築。<code>apply(i, f)</code> / <code>apply(l, r, f)</code> を加えた遅延セグメント木。<code>get</code> / <code>prod</code> は引数経由で呼ぶには <code>rw</code> が必要</td></tr>
+  <tr><td><a href="lib/segtreebeats.html"><code>SegTreeBeats</code></a></td><td><code>int</code> 専用。<code>SegTreeBeats(n)</code>（全要素 0）/ <code>SegTreeBeats(a)</code> で構築。区間の <code>chmin</code> / <code>chmax</code> / <code>add</code> / <code>assign</code> と <code>sum</code> / <code>min</code> / <code>max</code>（区間は <code>(l, r)</code> か <code>l..r</code>。空区間の <code>sum</code> は 0、<code>min</code> は <code>INT_MAX</code>、<code>max</code> は <code>INT_MIN</code>）、<code>all_sum</code> / <code>all_min</code> / <code>all_max</code>、<code>t[i]</code> の読み書き。<code>chmin</code> / <code>chmax</code> は償却 O(log<sup>2</sup> n)、ほかは O(log n)。<code>sum</code> / <code>min</code> / <code>max</code> は引数経由で呼ぶには <code>rw</code> が必要</td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td><code>DSU(n)</code>。<code>find(x)</code> / <code>merge(x, y)</code>（変化したら真）/ <code>same(x, y)</code> / <code>size(x)</code> / <code>groups()</code>。ほぼ定数時間</td></tr>
 </table>
 
@@ -2674,6 +2676,7 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   <li><code>first_true</code> / <code>last_true</code> は範囲の長さの対数回です。</li>
   <li><code>a.compress</code> と <code>Compress(a)</code> は <code>sorted</code> と同じ整列の費用です。<code>Compress</code> の <code>id</code> / <code>has</code> / <code>lower_bound</code> / <code>upper_bound</code> は O(log M)、<code>val</code> / <code>cc[i]</code> / <code>len</code> は O(1)、<code>map(xs)</code> は O(|xs| log M) です。<code>str</code> など比較が O(1) でない要素は、<code>sorted</code> と同じく未推定です。</li>
   <li><code>SegTree</code> / <code>LazySegTree</code> は構築時に渡した結合・作用・合成の費用を、<code>set</code>・<code>prod</code>・<code>apply</code> などの O(log n) 回に掛けます。<code>SegTree</code> の <code>t[i]</code> は <code>get</code> と同じ O(1)、<code>t[i] = x</code> は <code>set</code> と同じです。結合などの本体が大域の配列の大きさに依存する場合は未推定です。</li>
+  <li><code>SegTreeBeats</code> の構築は O(n)、<code>chmin</code> / <code>chmax</code> は操作列全体で均した O(log<sup>2</sup> n)、<code>add</code>・<code>assign</code>・<code>sum</code>・<code>min</code>・<code>max</code> と <code>t[i]</code> の読み書きは O(log n)、<code>all_sum</code> / <code>all_min</code> / <code>all_max</code> は O(1) です。</li>
   <li>変数に入れた関数を渡した場合と、渡した関数が大域や <code>rw</code> の値を書き換える場合は未推定です。</li>
 </ul>
 <p>
@@ -3067,7 +3070,7 @@ false 0</pre>
 <p>
   起動時に読み込まれる標準ライブラリ（<code>src/std/*.sp</code>。<code>prelude.sp</code> はそれらを読み込むだけです）が定義する型と関数の全一覧です。各項目の詳しい仕様はリンク先の節にあります。名前からは、使い方と例を載せた<a href="lib/index.html">ライブラリ</a>の個別ページへも飛べます。
   <code>print</code> / <code>eprint</code> / <code>exit</code> は prelude の関数ではなく、コンパイラが直接書き換える組み込みです（<a href="#s13">§13</a>）。<code>min</code> / <code>max</code> も組み込みで、可変引数を受けます。
-  <code>Dict</code>・<code>Heap</code>・<code>LazySegTree</code>・各反復子・<code>mint99</code>・<code>mint17</code>・<code>frac</code> などの内部状態を持つフィールドは <code>private</code> で、クラス外から読み書きできません。
+  <code>Dict</code>・<code>Heap</code>・<code>LazySegTree</code>・<code>SegTreeBeats</code>・各反復子・<code>mint99</code>・<code>mint17</code>・<code>frac</code> などの内部状態を持つフィールドは <code>private</code> で、クラス外から読み書きできません。
 </p>
 
 <h3 id="search-型-クラス">型・クラス</h3>
@@ -3090,6 +3093,7 @@ false 0</pre>
   <tr><td><a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></td><td>両端キュー</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)。<code>max_right</code> / <code>min_left</code> で木の上の二分探索）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/segtreebeats.html"><code>SegTreeBeats</code></a></td><td>Segment Tree Beats（<code>int</code> の区間 <code>chmin</code> / <code>chmax</code> / <code>add</code> / <code>assign</code> と区間の和・最小・最大）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>merge</code> は併合して変化があれば <code>true</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/compress.html"><code>Compress&lt;T&gt;</code></a></td><td>座標圧縮の対応表（値と昇順の番号を相互に引く。<code>id</code> は O(log M)）。値セマンティクス（<code>value class</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></td><td>優先度付きキュー（既定は最小ヒープ。<code>Heap&lt;T&gt;(key)</code> で順序を指定できる。push / pop とも O(log n)）</td><td><a href="#s11">§11</a></td></tr>

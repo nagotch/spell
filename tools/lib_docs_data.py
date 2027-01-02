@@ -1019,7 +1019,81 @@ PAGES = [
               "（代入する値は 0 以上だけ、という約束のもと）。<code>mapping</code> は要素の長さ <code>x.y</code> を使って"
               "区間の合計を計算し直します。"),
     ],
-    "related": ["segtree", "pos2", "array"],
+    "related": ["segtree", "segtreebeats", "pos2", "array"],
+},
+
+# ---------------------------------------------------------------- SegTreeBeats
+{
+    "slug": "segtreebeats",
+    "name": "SegTreeBeats",
+    "kind": "クラス",
+    "group": "コレクション",
+    "summary": "区間 chmin / chmax / add / assign と区間の和・最小・最大を扱う int 専用のセグメント木（Segment Tree Beats）",
+    "keywords": ["Segment Tree Beats", "Ji driver", "区間chmin", "区間chmax", "区間加算", "区間代入", "区間和"],
+    "signature": "class SegTreeBeats",
+    "intro": [
+        "Segment Tree Beats（Ji Driver Segment Tree）です。<code>int</code> の列に対して、区間の各要素を "
+        "<code>min(要素, x)</code> / <code>max(要素, x)</code> にする <code>chmin</code> / <code>chmax</code> と、"
+        "区間加算 <code>add</code>、区間代入 <code>assign</code>、区間の <code>sum</code> / <code>min</code> / <code>max</code> を扱います。",
+        "<code>chmin</code> / <code>chmax</code> による区間和の変化はノードの要約だけからは決まらないため、"
+        "<code>LazySegTree</code> の作用にはできません。必要なのがこの型です。区間加算と区間和だけなら、"
+        "<code>LazySegTree</code> や累積和のほうが向きます。",
+        "区間は半開区間で、<code>t.chmin(l, r, x)</code> と <code>t.chmin(l..r, x)</code> のどちらでも書けます"
+        "（<code>l..=r</code> と範囲を入れた変数も渡せます）。範囲は端だけを見るので、<code>.rev</code> や "
+        "<code>.step(k)</code> を付けた範囲も端の間のすべての要素を指します（配列の <code>sum(l..r)</code> と同じです）。",
+        "通常の <code>class</code>（参照クラス）です。<code>get</code> / <code>t[i]</code> / <code>len</code> / <code>all_*</code> は "
+        "無印の引数から読めますが、<code>sum</code> / <code>min</code> / <code>max</code> は遅延を子へ押し下げるため、"
+        "引数経由で呼ぶには更新と同じく <code>rw</code> が必要です。",
+    ],
+    "sections": [
+        ("h2", "メソッドと演算"),
+        ("methods", [
+            ("SegTreeBeats(n: int)", "長さ <code>n</code>、全要素 <code>0</code> で構築する。<code>n</code> が 0 以下なら長さ 0。O(n)", "init"),
+            ("SegTreeBeats(a: [int])", "配列 <code>a</code> の内容で構築する。O(n)", "init_array"),
+            ("chmin(l: int, r: int, x: int)", "<code>[l, r)</code> の各要素を <code>min(要素, x)</code> にする。償却 O(log^2 n)", "chmin"),
+            ("chmin(r: Range, x: int)", "範囲 <code>r</code> の各要素を <code>min(要素, x)</code> にする", "chmin_range"),
+            ("chmax(l: int, r: int, x: int)", "<code>[l, r)</code> の各要素を <code>max(要素, x)</code> にする。償却 O(log^2 n)", "chmax"),
+            ("chmax(r: Range, x: int)", "範囲 <code>r</code> の各要素を <code>max(要素, x)</code> にする", "chmax_range"),
+            ("add(l: int, r: int, x: int)", "<code>[l, r)</code> の各要素に <code>x</code> を足す。O(log n)", "add"),
+            ("add(r: Range, x: int)", "範囲 <code>r</code> の各要素に <code>x</code> を足す", "add_range"),
+            ("assign(l: int, r: int, x: int)", "<code>[l, r)</code> の各要素を <code>x</code> にする。O(log n)", "assign"),
+            ("assign(r: Range, x: int)", "範囲 <code>r</code> の各要素を <code>x</code> にする", "assign_range"),
+            ("sum(l: int, r: int) -> int", "<code>[l, r)</code> の和。空区間は <code>0</code>。O(log n)", "sum"),
+            ("sum(r: Range) -> int", "範囲 <code>r</code> の和", "sum_range"),
+            ("min(l: int, r: int) -> int", "<code>[l, r)</code> の最小値。空区間は <code>INT_MAX</code>。O(log n)", "min"),
+            ("min(r: Range) -> int", "範囲 <code>r</code> の最小値", "min_range"),
+            ("max(l: int, r: int) -> int", "<code>[l, r)</code> の最大値。空区間は <code>INT_MIN</code>。O(log n)", "max"),
+            ("max(r: Range) -> int", "範囲 <code>r</code> の最大値", "max_range"),
+            ("all_sum() -> int", "全要素の和（要素が無ければ 0）。プロパティ（<code>t.all_sum</code> と書ける）。O(1)", "all_sum"),
+            ("all_min() -> int", "全要素の最小値（要素が無ければ <code>INT_MAX</code>）。プロパティ。O(1)", "all_min"),
+            ("all_max() -> int", "全要素の最大値（要素が無ければ <code>INT_MIN</code>）。プロパティ。O(1)", "all_max"),
+            ("get(i: int) -> int", "位置 <code>i</code> の要素を返す。<code>t[i]</code> とも書ける。O(log n)", "get"),
+            ("set(i: int, x: int)", "位置 <code>i</code> の要素を <code>x</code> にする。<code>t[i] = x</code> とも書ける（<code>t[i] += x</code> も可）。O(log n)", "set"),
+            ("len", "要素数（プロパティとして <code>t.len</code> と書く）", "len"),
+        ]),
+        ("h2", "注意"),
+        ("ul", [
+            "区間が添字の範囲からはみ出した部分は無視します。<code>l >= r</code> の区間は空で、更新は何もしません",
+            "<strong>1 点の添字 <code>i</code> は <code>0 <= i < len</code> だけ</strong>です。範囲外（負の添字を含む）は実行時エラー"
+            "「エラー: SegTreeBeats の添え字が範囲外です」で終了します",
+            "要素と <code>chmin</code> / <code>chmax</code> の <code>x</code> には <code>int</code> の全範囲を使えます。"
+            "<code>add</code> で要素が <code>int</code> の範囲を超える使い方や、加算の累積が超える使い方は未定義です",
+            "和は 2^64 を法として持ちます。問い合わせる区間の本当の和が <code>int</code> に収まれば正しい値を返し、"
+            "大きな番兵の値を並べて和を使わない使い方をしても停止しません",
+            "<code>chmin</code> / <code>chmax</code> の O(log^2 n) は、操作列全体で均した値です（1 回だけを見ると O(n) になる場合があります）",
+        ]),
+        ("example", {
+            "title": "chmin / chmax / add と区間クエリ",
+            "code": "t = SegTreeBeats([1, 5, 3, 7, 2])\nt.chmin(0..4, 4)\nprint(t.sum(0, 5), t.max(0..5))\nt.chmax(0, 5, 3)\nprint(t.sum(0..5), t.min(0, 5))\nt.add(1..=3, 10)\nprint(t.all_sum, t.all_max, t.all_min)\nt.assign(0, 2, 8)\nprint(t[0], t[1], t[2], t.len)",
+            "stdout": "14 4\n17 3\n47 14 3\n8 8 13 5\n",
+        }),
+        ("example", {
+            "title": "1 点の読み書きと空区間",
+            "code": "t = SegTreeBeats(4)\nt[1] = 5\nt[1] += 2\nt.set(3, -1)\nprint(t.get(1), t.sum(0..4))\nprint(t.sum(2, 2), t.min(2..2) == INT_MAX, t.max(3, 1) == INT_MIN)",
+            "stdout": "7 6\n0 true true\n",
+        }),
+    ],
+    "related": ["lazysegtree", "segtree", "range"],
 },
 
 # ---------------------------------------------------------------- DSU
