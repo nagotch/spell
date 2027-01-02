@@ -64,7 +64,7 @@
 
 <h2 id="s01"><span class="no">01</span>基本の書き方</h2>
 <p>
-  処理を左から右へ「元のデータ → 変換 → 集約」の順につなげて書くのが spell の基本です。引数の無いプロパティ（<code>len</code> <code>rev</code> <code>sorted</code> <code>unique</code> <code>cumsum</code> <code>sum</code> <code>min</code> <code>max</code> <code>any</code> <code>all</code> など）は括弧を省略できます。
+  処理を左から右へ「元のデータ → 変換 → 集約」の順につなげて書くのが spell の基本です。引数の無いプロパティ（<code>len</code> <code>rev</code> <code>sorted</code> <code>unique</code> <code>compress</code> <code>cumsum</code> <code>sum</code> <code>min</code> <code>max</code> <code>any</code> <code>all</code> など）は括弧を省略できます。
 </p>
 
 <h3 id="chain-oneline">1行で書く</h3>
@@ -204,6 +204,7 @@ print(rows.count_if(row =&gt; row.any(_ % 3 == 0)))</pre>
   <tr><td><code>a.sorted_with(cmp)</code></td><td><code>cmp(x, y)</code> が真なら x が前（安定）</td></tr>
   <tr><td><code>a.rev</code></td><td>逆順</td></tr>
   <tr><td><code>a.unique</code></td><td>最初の出現順を保って重複を除く（ソートはしない）</td></tr>
+  <tr><td><code>a.compress</code></td><td>各要素を、異なる値の中で何番目に小さいか（0 始まり）に置き換える（座標圧縮）</td></tr>
   <tr><td><code>a.cumsum</code></td><td>累積和。長さは元と同じ（先頭の 0 は付かない）</td></tr>
   <tr><td><code>a.scan(f)</code></td><td>先頭要素を種にした <code>f</code> の累積。型は要素型のまま</td></tr>
   <tr><td><code>a[l:r]</code></td><td>部分配列。<code>a[:k]</code> <code>a[k:]</code> <code>a[-k:]</code>。範囲外は端に丸める</td></tr>
@@ -467,22 +468,24 @@ print(a.map(_.max).max, a.map(row =&gt; row.map(_ % 2)))</pre>
 
 <h3 id="recipe-compress">座標圧縮</h3>
 <p>
-  <code>unique.sorted</code> で値の一覧を作り、各値の位置を <a href="lib/first_true.html">first_true</a> の二分探索で求めます。全体で O(n log n) です。
+  <code>a.compress</code> は、各要素を「異なる値の中で何番目に小さいか」に置き換えます。<code>[int]</code> なら全体で O(n) です。
+  番号から値を引いたり、別の値の位置を調べたりするときは <a href="lib/compress.html">Compress</a> の表を作ります。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>a = [500, 10, 500, 300]
-xs = a.unique.sorted
-r = a.map(v =&gt; first_true(0..xs.len, i =&gt; xs[i] &gt;= v))
-print(xs)
-print(r)</pre>
+print(a.compress)
+cc = Compress(a)
+print(cc.vals)
+print(cc.id(300), cc[2], cc.has(20), cc.id(20))</pre>
 </figure>
 
 <figure class="out">
   <figcaption>出力</figcaption>
-<pre>10 300 500
-2 0 2 1</pre>
+<pre>2 0 2 1
+10 300 500
+1 500 false 1</pre>
 </figure>
 
 <h3 id="recipe-freq">頻度の集計</h3>

@@ -1805,6 +1805,7 @@ A ab</pre>
   <tr><td><code>sort()</code></td><td>昇順に並べ替える（インプレース）。安定ソートではない（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr><td><code>sorted()</code></td><td>並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr><td><code>unique()</code></td><td>最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)</td></tr>
+  <tr><td><code>compress()</code></td><td>座標圧縮。各要素を、異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列（<code>[int]</code>）。元の配列は変わらない。要素型に <code>__lt__</code> と <code>__eq__</code> が必要。<code>[int]</code> は基数ソートで O(n)、その他は O(n log n)。プロパティなので <code>a.compress</code> と書ける</td></tr>
   <tr><td><code>cumsum()</code></td><td>先頭から <code>+</code> で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要</td></tr>
   <tr><td><code>scan(f)</code></td><td>先頭要素を種に <code>f(前の結果, 次の要素)</code> を左から適用した途中結果の新しい配列。空配列は空</td></tr>
   <tr><td><code>pop()</code></td><td>末尾の要素を取り除いて返す（破壊的）。括弧は省略できず、無印引数（読み取り専用）の配列には呼べない。容量は保たれ、<code>sum(l..r)</code> のキャッシュも無効化される。空の配列では実行時エラー「エラー: 空の配列の pop はできません」（debug では標準ライブラリ内の位置と呼び出し元の行つき、提出では位置なし）</td></tr>
@@ -2364,6 +2365,24 @@ print(y, q.to_array())</pre>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td><code>DSU(n)</code>。<code>find(x)</code> / <code>merge(x, y)</code>（変化したら真）/ <code>same(x, y)</code> / <code>size(x)</code> / <code>groups()</code>。ほぼ定数時間</td></tr>
 </table>
 
+<h3 id="search-compress">Compress&lt;T&gt; — 座標圧縮</h3>
+<p>
+  登録した異なる値を昇順に持ち、値と番号（0 始まりの順位）を相互に引く <code>value class</code> です。要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。
+  <code>Compress(a)</code> は配列から一度で作り、<code>Compress&lt;int&gt;()</code> は空で作って <code>add</code> / <code>add_all</code> のあとに <code>build()</code> で確定します。
+  値を足してから <code>build()</code> するまでに問い合わせると実行時エラーです。配列を番号へ置き換えるだけなら <code>a.compress</code>（§09）が速く済みます。
+  詳しい仕様は<a href="lib/compress.html">Compress</a>のページにあります。
+</p>
+<table>
+  <tr><th>操作</th><th>内容</th></tr>
+  <tr><td><code>id(x)</code> / <code>lower_bound(x)</code></td><td><code>x</code> 以上の最初の値の番号（無ければ <code>len</code>）。O(log M)</td></tr>
+  <tr><td><code>upper_bound(x)</code></td><td><code>x</code> より大きい最初の値の番号。O(log M)</td></tr>
+  <tr><td><code>has(x)</code></td><td><code>x</code> が登録されているか。O(log M)</td></tr>
+  <tr><td><code>val(i)</code> / <code>cc[i]</code></td><td>番号 <code>i</code> の値。O(1)</td></tr>
+  <tr><td><code>len</code></td><td>異なる値の個数</td></tr>
+  <tr><td><code>vals</code></td><td>昇順の値の配列（コピー、O(M)）</td></tr>
+  <tr><td><code>map(xs)</code></td><td><code>xs</code> の各値を番号にした配列。O(|xs| log M)</td></tr>
+</table>
+
 <h3 id="search-mint99-mint17-frac-剰余と有理数">ModInt&lt;M&gt; / mint99 / mint17 / frac — 剰余と有理数</h3>
 <p>
   いずれも <code>value class</code> です。<code>ModInt&lt;M&gt;</code> は任意の定数法 <code>M</code> の剰余クラスで、<code>mint99</code>（<code>ModInt&lt;998244353&gt;</code>）と <code>mint17</code>（<code>ModInt&lt;1000000007&gt;</code>）はその別名です。
@@ -2590,6 +2609,7 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
 <ul>
   <li><code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>find_if</code>・<code>scan</code>・<code>min_by</code>・<code>max_by</code>・<code>sum(f)</code> は要素数回、<code>sort_by</code>・<code>sorted_by</code>・<code>sort_with</code>・<code>sorted_with</code> はソートの回数を掛けます。</li>
   <li><code>first_true</code> / <code>last_true</code> は範囲の長さの対数回です。</li>
+  <li><code>a.compress</code> と <code>Compress(a)</code> は <code>sorted</code> と同じ整列の費用です。<code>Compress</code> の <code>id</code> / <code>has</code> / <code>lower_bound</code> / <code>upper_bound</code> は O(log M)、<code>val</code> / <code>cc[i]</code> / <code>len</code> は O(1)、<code>map(xs)</code> は O(|xs| log M) です。<code>str</code> など比較が O(1) でない要素は、<code>sorted</code> と同じく未推定です。</li>
   <li><code>SegTree</code> / <code>LazySegTree</code> は構築時に渡した結合・作用・合成の費用を、<code>set</code>・<code>prod</code>・<code>apply</code> などの O(log n) 回に掛けます。結合などの本体が大域の配列の大きさに依存する場合は未推定です。</li>
   <li>変数に入れた関数を渡した場合と、渡した関数が大域や <code>rw</code> の値を書き換える場合は未推定です。</li>
 </ul>
@@ -2989,7 +3009,7 @@ false 0</pre>
   <tr><td><a href="lib/int.html"><code>int</code></a></td><td>整数</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/bool.html"><code>bool</code></a></td><td>真偽値</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/str.html"><code>str</code></a></td><td>文字列</td><td><a href="#s09">§09</a></td></tr>
-  <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>pop</code> / <code>sort</code> / <code>sorted</code> / <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>unique</code> / <code>cumsum</code> / <code>scan</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> などのメソッドを持つ）</td><td><a href="#s09">§09</a></td></tr>
+  <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>pop</code> / <code>sort</code> / <code>sorted</code> / <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>unique</code> / <code>compress</code> / <code>cumsum</code> / <code>scan</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> などのメソッドを持つ）</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/range.html"><code>Range</code></a></td><td>範囲（<code>a..b</code> / <code>a..=b</code> が作る）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/range.html"><code>RangeIter</code></a></td><td><code>Range</code> の反復子</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/str.html"><code>StrIter</code></a></td><td><code>str</code> の反復子（1文字ずつの <code>str</code> を返す）</td><td><a href="#s10">§10</a></td></tr>
@@ -3004,6 +3024,7 @@ false 0</pre>
   <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)。<code>max_right</code> / <code>min_left</code> で木の上の二分探索）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>merge</code> は併合して変化があれば <code>true</code>）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/compress.html"><code>Compress&lt;T&gt;</code></a></td><td>座標圧縮の対応表（値と昇順の番号を相互に引く。<code>id</code> は O(log M)）。値セマンティクス（<code>value class</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></td><td>優先度付きキュー（既定は最小ヒープ。<code>Heap&lt;T&gt;(key)</code> で順序を指定できる。push / pop とも O(log n)）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/filedata.html"><code>FileData</code></a></td><td><code>read_file</code> の結果（<code>ok</code> と <code>text</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/modint.html"><code>ModInt&lt;M&gt;</code></a></td><td>任意の定数法 M の剰余クラス（<code>mint99</code> / <code>mint17</code> の実体。割り算・逆元は素数法が前提）</td><td><a href="#s11">§11</a></td></tr>

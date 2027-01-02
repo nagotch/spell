@@ -149,7 +149,7 @@ static bool is_side_effect_name(const char* name, int len) {
 
 static bool is_nondestructive_name(const char* name, int len) {
     static const char* const names[] = { "sorted", "sorted_by", "sorted_with", "rev", "unique",
-        "cumsum", "map", "filter", "scan", "upper", "lower", "strip", "replace", "split", "join",
+        "cumsum", "compress", "map", "filter", "scan", "upper", "lower", "strip", "replace", "split", "join",
         "slice", NULL };
     return name_in(name, len, names);
 }

@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compress&lt;T&gt; — spell ライブラリ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="mast">
+  <a class="brand" href="../index.html">spell<span class="dot">.</span></a>
+  <nav>
+    <a href="../index.html">概要</a>
+    <a href="../guide.html">言語ツアー</a>
+    <a href="../reference.html">リファレンス</a>
+    <a href="../grammar.html">文法書</a>
+    <a href="index.html" class="here">ライブラリ</a>
+    <a href="../sugar.html">糖衣集</a>
+    <a href="../method-chain.html">チェーン集</a>
+    <a href="../editor.html">エディタ連携</a>
+    <a href="https://github.com/nagotch/spell">GitHub</a>
+  </nav>
+</header>
+<div class="layout">
+<aside class="side">
+  <p class="side-h">基本の型</p>
+  <ul class="side-list">
+    <li><a href="str.html">str</a></li>
+    <li><a href="int.html">int</a></li>
+    <li><a href="bool.html">bool</a></li>
+    <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
+    <li><a href="mint99.html">mint99</a></li>
+    <li><a href="mint17.html">mint17</a></li>
+    <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
+  </ul>
+  <p class="side-h">コレクション</p>
+  <ul class="side-list">
+    <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
+    <li><a href="deque.html">Deque&lt;T&gt;</a></li>
+    <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
+    <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="dsu.html">DSU</a></li>
+    <li><a href="compress.html" class="here">Compress&lt;T&gt;</a></li>
+    <li><a href="heap.html">Heap&lt;T&gt;</a></li>
+  </ul>
+  <p class="side-h">座標と範囲</p>
+  <ul class="side-list">
+    <li><a href="pos2.html">Pos2</a></li>
+    <li><a href="pos3.html">Pos3</a></li>
+    <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
+  </ul>
+  <p class="side-h">組み込み</p>
+  <ul class="side-list">
+    <li><a href="print.html">print</a></li>
+    <li><a href="eprint.html">eprint</a></li>
+    <li><a href="exit.html">exit</a></li>
+    <li><a href="min.html">min</a></li>
+    <li><a href="max.html">max</a></li>
+    <li><a href="abs.html">abs</a></li>
+  </ul>
+  <p class="side-h">入力</p>
+  <ul class="side-list">
+    <li><a href="read_int.html">read_int</a></li>
+    <li><a href="read_ints.html">read_ints</a></li>
+    <li><a href="read_ints2.html">read_ints2</a></li>
+    <li><a href="read_ints_dec.html">read_ints_dec</a></li>
+    <li><a href="read_token.html">read_token</a></li>
+    <li><a href="read_tokens.html">read_tokens</a></li>
+    <li><a href="read_line.html">read_line</a></li>
+    <li><a href="read_str.html">read_str</a></li>
+  </ul>
+  <p class="side-h">出力</p>
+  <ul class="side-list">
+    <li><a href="print_int.html">print_int</a></li>
+    <li><a href="print_str.html">print_str</a></li>
+    <li><a href="print_yn.html">print_yn</a></li>
+  </ul>
+  <p class="side-h">引数とファイル</p>
+  <ul class="side-list">
+    <li><a href="filedata.html">FileData</a></li>
+    <li><a href="args.html">args</a></li>
+    <li><a href="read_file.html">read_file</a></li>
+    <li><a href="write_file.html">write_file</a></li>
+  </ul>
+  <p class="side-h">文字</p>
+  <ul class="side-list">
+    <li><a href="chr.html">chr</a></li>
+  </ul>
+  <p class="side-h">初期値ファクトリ</p>
+  <ul class="side-list">
+    <li><a href="zero_mint99.html">zero_mint99</a></li>
+    <li><a href="zero_mint17.html">zero_mint17</a></li>
+    <li><a href="zero_frac.html">zero_frac</a></li>
+    <li><a href="zero_int.html">zero_int</a></li>
+    <li><a href="zero_bool.html">zero_bool</a></li>
+    <li><a href="zero_str.html">zero_str</a></li>
+    <li><a href="zero_pos2.html">zero_pos2</a></li>
+    <li><a href="zero_pos3.html">zero_pos3</a></li>
+    <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
+  </ul>
+  <p class="side-h">ドキュメント</p>
+  <ul class="side-list">
+    <li><a href="../index.html">概要</a></li>
+    <li><a href="../guide.html">言語ツアー</a></li>
+    <li><a href="../reference.html">リファレンス</a></li>
+    <li><a href="../grammar.html">文法書</a></li>
+    <li><a href="../sugar.html">糖衣集</a></li>
+    <li><a href="../method-chain.html">チェーン集</a></li>
+    <li><a href="../editor.html">エディタ連携</a></li>
+  </ul>
+</aside>
+<main class="main">
+<p class="eyebrow">ライブラリ — クラス</p>
+<h1 class="page" id="search-compress-t">Compress&lt;T&gt;</h1>
+<p class="lede">座標圧縮の対応表。値と「昇順に並べた番号」を相互に引く</p>
+<figure class="code">
+  <figcaption>シグネチャ</figcaption>
+<pre>value class Compress&lt;T&gt;</pre>
+</figure>
+<p>登録した値のうち異なるものを昇順に持ち、値から番号（0 始まりの順位）、番号から値を引きます。要素型には <code>__lt__</code> と <code>__eq__</code> が必要です（<code>int</code>・<code>inf</code>・<code>str</code>・<code>float</code>・タプル・比較できる value class など）。<code>value class</code> なので、代入すると独立した複製になります。</p>
+<p>配列の値をまとめて番号に置き換えるだけなら、配列の <a href="array.html#m-compress"><code>a.compress</code></a> の方が速く、表も要りません。<code>Compress</code> は、後から値を引く場合や、複数の配列を同じ番号で扱う場合に使います。</p>
+<p><code>cc = Compress(a)</code> は配列から一度で作り、すぐに引けます。値を少しずつ集めるときは <code>Compress&lt;int&gt;()</code> で空の表を作り、<code>add</code> / <code>add_all</code> のあとに <code>build()</code> を呼びます。<strong>値を足してから <code>build()</code> するまでは、問い合わせが実行時エラー</strong>「エラー: Compress に値を追加したあとは build() が必要です」になります。</p>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
+<table>
+  <tr><th>シグネチャ</th><th>内容</th></tr>
+  <tr id="m-init"><td><code>Compress&lt;T&gt;()</code></td><td>空の表を作る</td></tr>
+  <tr id="m-init_array"><td><code>Compress(xs: [T])</code></td><td>配列 <code>xs</code> の値で作り、すぐに引ける状態にする。<code>[int]</code> は O(n)、その他は O(n log n)</td></tr>
+  <tr id="m-add"><td><code>add(x: T)</code></td><td>値を登録する。償却 O(1)。問い合わせの前に <code>build()</code> が必要</td></tr>
+  <tr id="m-add_all"><td><code>add_all(xs: [T])</code></td><td>配列の値をすべて登録する。O(|xs|)。問い合わせの前に <code>build()</code> が必要</td></tr>
+  <tr id="m-build"><td><code>build()</code></td><td>登録した値を昇順に並べて重複を除く。値を足していなければ何もしない。<code>int</code> は登録数 n に O(n)、その他は O(n log n)</td></tr>
+  <tr id="m-id"><td><code>id(x: T) -&gt; int</code></td><td><code>x</code> 以上の最初の値の番号。登録した値ならその番号で、すべての値より大きければ <code>len</code>。O(log M)（M は異なる値の個数）</td></tr>
+  <tr id="m-lower_bound"><td><code>lower_bound(x: T) -&gt; int</code></td><td><code>id</code> と同じ</td></tr>
+  <tr id="m-upper_bound"><td><code>upper_bound(x: T) -&gt; int</code></td><td><code>x</code> より大きい最初の値の番号。無ければ <code>len</code>。O(log M)</td></tr>
+  <tr id="m-has"><td><code>has(x: T) -&gt; bool</code></td><td><code>x</code> が登録されているか。O(log M)</td></tr>
+  <tr id="m-val"><td><code>val(i: int) -&gt; T / cc[i]</code></td><td>番号 <code>i</code> の値。O(1)。添え字の規則は配列と同じ（負は末尾から。範囲外は実行時エラー）</td></tr>
+  <tr id="m-len"><td><code>len</code></td><td>異なる値の個数（プロパティ）</td></tr>
+  <tr id="m-vals"><td><code>vals</code></td><td>異なる値を昇順に並べた配列（プロパティ）。<strong>コピー</strong>を返すので O(M)。1 個だけ引くなら <code>cc[i]</code></td></tr>
+  <tr id="m-map"><td><code>map(xs: [T]) -&gt; [int]</code></td><td><code>xs</code> の各値を <code>id</code> に置き換えた新しい配列。O(|xs| log M)</td></tr>
+</table>
+<h2 id="search-注意">注意</h2>
+<ul>
+  <li><code>id</code> は登録の有無を調べません。登録していない値には、挿入される位置の番号が返ります。有無は <code>has</code> で調べます</li>
+  <li><code>add</code> / <code>add_all</code> / <code>build</code> は表を書き換えるため、引数経由で呼ぶには <code>rw</code> が必要です。問い合わせは <code>ro</code> の引数にも呼べます</li>
+  <li><code>build()</code> のあとに値を足すと番号が変わり得ます。番号を配り直してから使ってください</li>
+</ul>
+<figure class="code">
+  <figcaption>例 — 配列から作って引く</figcaption>
+<pre>a = [100, 5, 100, 20]
+cc = Compress(a)
+&lt;&lt; cc.len
+&lt;&lt; cc.vals
+&lt;&lt; cc.id(20)
+&lt;&lt; cc[2]
+&lt;&lt; cc.has(21)
+&lt;&lt; cc.upper_bound(20)
+&lt;&lt; cc.map(a)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3
+5 20 100
+1
+100
+false
+2
+2 0 2 1</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 値を集めてから確定する</figcaption>
+<pre>cc = Compress&lt;int&gt;()
+cc.add(50)
+cc.add_all([10, 30, 10])
+cc.build()
+&lt;&lt; cc.vals
+cc.add(20)
+cc.build()
+&lt;&lt; cc.vals
+&lt;&lt; cc.id(30)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>10 30 50
+10 20 30 50
+2</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 2 つの配列を同じ番号で扱う</figcaption>
+<pre>l = [10, 500, 30]
+r = [40, 900, 500]
+cc = Compress(l + r)
+&lt;&lt; cc.map(l)
+&lt;&lt; cc.map(r)
+&lt;&lt; cc.len</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 3 1
+2 4 3
+5</pre>
+</figure>
+<h2 id="search-関連項目">関連項目</h2>
+<ul>
+  <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
+  <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a> — 重複しない要素を昇順に保持する集合。順位の問い合わせができる</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
+</ul>
+</main>
+</div>
+<footer>
+  <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
+  <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
+</footer>
+</div>
+</body>
+</html>

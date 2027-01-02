@@ -51,6 +51,7 @@
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
     <li><a href="dsu.html">DSU</a></li>
+    <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">座標と範囲</p>
@@ -158,6 +159,7 @@
   <tr id="m-sort"><td><code>sort()</code></td><td>昇順に並べ替える（インプレース）。<strong>安定ソートではない</strong>（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr id="m-sorted"><td><code>sorted() -&gt; [T]</code></td><td>並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要。プロパティなので括弧を省略して <code>a.sorted</code> とも書ける</td></tr>
   <tr id="m-unique"><td><code>unique() -&gt; [T]</code></td><td>最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)。プロパティ（<code>a.unique</code> とも書ける）</td></tr>
+  <tr id="m-compress"><td><code>compress() -&gt; [int]</code></td><td>座標圧縮。各要素を、配列内の異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列。元の配列は変わらず、空配列は空。要素型に <code>__lt__</code> と <code>__eq__</code> が必要。<code>[int]</code> は基数ソートで O(n)（<code>--backend=asm</code> では O(n log n)）、その他は O(n log n)。Dict は使わない。プロパティ（<code>a.compress</code> とも書ける）。順位から元の値を引くには <code>a.sorted.unique</code> か <a href="compress.html">Compress</a> を使う</td></tr>
   <tr id="m-cumsum"><td><code>cumsum() -&gt; [T]</code></td><td>先頭から + で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要。プロパティ（<code>a.cumsum</code> とも書ける）</td></tr>
   <tr id="m-scan"><td><code>scan(f: fn(T, T) -&gt; T) -&gt; [T]</code></td><td>先頭要素を種に f を左から適用した途中結果の新しい配列。空配列は空</td></tr>
   <tr id="m-sum"><td><code>sum() -&gt; T</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。<code>[int]</code>・<code>[inf]</code> の空配列では <code>0</code>（常に定義）。プロパティ（<code>a.sum</code> とも書ける）</td></tr>
@@ -285,14 +287,15 @@ a[0] += [9]
 <figure class="code">
   <figcaption>例 — unique と座標圧縮</figcaption>
 <pre>a = [30, 10, 30, 20]
-&lt;&lt; a.unique()
-xs = a.unique().sorted()
-&lt;&lt; xs
+&lt;&lt; a.unique
+&lt;&lt; a.compress
+&lt;&lt; a.sorted.unique
 &lt;&lt; a</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>30 10 20
+2 0 2 1
 10 20 30
 30 10 30 20</pre>
 </figure>
@@ -502,6 +505,7 @@ for x in a:
   <li><a href="str.html">str</a> — 文字列。文字コードの列を包む組み込みクラス</li>
   <li><a href="deque.html">Deque&lt;T&gt;</a> — 両端キュー。Queue としても Stack としても使える</li>
   <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
+  <li><a href="compress.html">Compress&lt;T&gt;</a> — 座標圧縮の対応表。値と「昇順に並べた番号」を相互に引く</li>
 </ul>
 </main>
 </div>

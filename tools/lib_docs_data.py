@@ -353,6 +353,11 @@ PAGES = [
              "プロパティなので括弧を省略して <code>a.sorted</code> とも書ける", "sorted"),
             ("unique() -> [T]", "最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)。"
              "プロパティ（<code>a.unique</code> とも書ける）", "unique"),
+            ("compress() -> [int]", "座標圧縮。各要素を、配列内の異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列。"
+             "元の配列は変わらず、空配列は空。要素型に <code>__lt__</code> と <code>__eq__</code> が必要。"
+             "<code>[int]</code> は基数ソートで O(n)（<code>--backend=asm</code> では O(n log n)）、その他は O(n log n)。Dict は使わない。"
+             "プロパティ（<code>a.compress</code> とも書ける）。順位から元の値を引くには <code>a.sorted.unique</code> か "
+             "<a href=\"compress.html\">Compress</a> を使う", "compress"),
             ("cumsum() -> [T]", "先頭から + で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要。"
              "プロパティ（<code>a.cumsum</code> とも書ける）", "cumsum"),
             ("scan(f: fn(T, T) -> T) -> [T]", "先頭要素を種に f を左から適用した途中結果の新しい配列。空配列は空", "scan"),
@@ -463,8 +468,8 @@ PAGES = [
         }),
         ("example", {
             "title": "unique と座標圧縮",
-            "code": "a = [30, 10, 30, 20]\n<< a.unique()\nxs = a.unique().sorted()\n<< xs\n<< a",
-            "stdout": "30 10 20\n10 20 30\n30 10 30 20\n",
+            "code": "a = [30, 10, 30, 20]\n<< a.unique\n<< a.compress\n<< a.sorted.unique\n<< a",
+            "stdout": "30 10 20\n2 0 2 1\n10 20 30\n30 10 30 20\n",
         }),
         ("example", {
             "title": "sort / sum / min / max / count",
@@ -570,7 +575,7 @@ PAGES = [
         (".rev（糖衣集 §04）", "../sugar.html#sugar-rev"),
         ("プロパティの括弧省略（糖衣集 §05）", "../sugar.html#sugar-noparen"),
     ],
-    "related": ["str", "deque", "dict"],
+    "related": ["str", "deque", "dict", "compress"],
 },
 
 # ---------------------------------------------------------------- Dict
@@ -1031,6 +1036,70 @@ PAGES = [
         }),
     ],
     "related": ["dict", "array"],
+},
+
+# ---------------------------------------------------------------- Compress
+{
+    "slug": "compress",
+    "name": "Compress<T>",
+    "kind": "クラス",
+    "group": "コレクション",
+    "summary": "座標圧縮の対応表。値と「昇順に並べた番号」を相互に引く",
+    "keywords": ["座標圧縮", "圧縮", "compress", "coordinate compression", "順位", "ランク", "lower_bound"],
+    "signature": "value class Compress<T>",
+    "intro": [
+        "登録した値のうち異なるものを昇順に持ち、値から番号（0 始まりの順位）、番号から値を引きます。"
+        "要素型には <code>__lt__</code> と <code>__eq__</code> が必要です（<code>int</code>・<code>inf</code>・<code>str</code>・"
+        "<code>float</code>・タプル・比較できる value class など）。<code>value class</code> なので、代入すると独立した複製になります。",
+        "配列の値をまとめて番号に置き換えるだけなら、配列の <a href=\"array.html#m-compress\"><code>a.compress</code></a> の方が速く、"
+        "表も要りません。<code>Compress</code> は、後から値を引く場合や、複数の配列を同じ番号で扱う場合に使います。",
+        "<code>cc = Compress(a)</code> は配列から一度で作り、すぐに引けます。値を少しずつ集めるときは "
+        "<code>Compress&lt;int&gt;()</code> で空の表を作り、<code>add</code> / <code>add_all</code> のあとに "
+        "<code>build()</code> を呼びます。<strong>値を足してから <code>build()</code> するまでは、問い合わせが実行時エラー</strong>"
+        "「エラー: Compress に値を追加したあとは build() が必要です」になります。",
+    ],
+    "sections": [
+        ("h2", "メソッドと演算"),
+        ("methods", [
+            ("Compress<T>()", "空の表を作る", "init"),
+            ("Compress(xs: [T])", "配列 <code>xs</code> の値で作り、すぐに引ける状態にする。<code>[int]</code> は O(n)、その他は O(n log n)", "init_array"),
+            ("add(x: T)", "値を登録する。償却 O(1)。問い合わせの前に <code>build()</code> が必要", "add"),
+            ("add_all(xs: [T])", "配列の値をすべて登録する。O(|xs|)。問い合わせの前に <code>build()</code> が必要", "add_all"),
+            ("build()", "登録した値を昇順に並べて重複を除く。値を足していなければ何もしない。"
+             "<code>int</code> は登録数 n に O(n)、その他は O(n log n)", "build"),
+            ("id(x: T) -> int", "<code>x</code> 以上の最初の値の番号。登録した値ならその番号で、すべての値より大きければ <code>len</code>。"
+             "O(log M)（M は異なる値の個数）", "id"),
+            ("lower_bound(x: T) -> int", "<code>id</code> と同じ", "lower_bound"),
+            ("upper_bound(x: T) -> int", "<code>x</code> より大きい最初の値の番号。無ければ <code>len</code>。O(log M)", "upper_bound"),
+            ("has(x: T) -> bool", "<code>x</code> が登録されているか。O(log M)", "has"),
+            ("val(i: int) -> T / cc[i]", "番号 <code>i</code> の値。O(1)。添え字の規則は配列と同じ（負は末尾から。範囲外は実行時エラー）", "val"),
+            ("len", "異なる値の個数（プロパティ）", "len"),
+            ("vals", "異なる値を昇順に並べた配列（プロパティ）。<strong>コピー</strong>を返すので O(M)。1 個だけ引くなら <code>cc[i]</code>", "vals"),
+            ("map(xs: [T]) -> [int]", "<code>xs</code> の各値を <code>id</code> に置き換えた新しい配列。O(|xs| log M)", "map"),
+        ]),
+        ("h2", "注意"),
+        ("ul", [
+            "<code>id</code> は登録の有無を調べません。登録していない値には、挿入される位置の番号が返ります。有無は <code>has</code> で調べます",
+            "<code>add</code> / <code>add_all</code> / <code>build</code> は表を書き換えるため、引数経由で呼ぶには <code>rw</code> が必要です。問い合わせは <code>ro</code> の引数にも呼べます",
+            "<code>build()</code> のあとに値を足すと番号が変わり得ます。番号を配り直してから使ってください",
+        ]),
+        ("example", {
+            "title": "配列から作って引く",
+            "code": "a = [100, 5, 100, 20]\ncc = Compress(a)\n<< cc.len\n<< cc.vals\n<< cc.id(20)\n<< cc[2]\n<< cc.has(21)\n<< cc.upper_bound(20)\n<< cc.map(a)",
+            "stdout": "3\n5 20 100\n1\n100\nfalse\n2\n2 0 2 1\n",
+        }),
+        ("example", {
+            "title": "値を集めてから確定する",
+            "code": "cc = Compress<int>()\ncc.add(50)\ncc.add_all([10, 30, 10])\ncc.build()\n<< cc.vals\ncc.add(20)\ncc.build()\n<< cc.vals\n<< cc.id(30)",
+            "stdout": "10 30 50\n10 20 30 50\n2\n",
+        }),
+        ("example", {
+            "title": "2 つの配列を同じ番号で扱う",
+            "code": "l = [10, 500, 30]\nr = [40, 900, 500]\ncc = Compress(l + r)\n<< cc.map(l)\n<< cc.map(r)\n<< cc.len",
+            "stdout": "0 3 1\n2 4 3\n5\n",
+        }),
+    ],
+    "related": ["array", "orderedset", "dict"],
 },
 
 # ---------------------------------------------------------------- Heap
