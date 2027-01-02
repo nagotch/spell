@@ -1592,6 +1592,40 @@ class Range {
         if self._step < 0 { s = -k; }
         return Range(self.lo, self.hi, self.incl, s);
     }
+
+    # for で回る順に要素を並べる。要素数を先に求めて 1 回で確保する。
+    # 添え字は 0 から要素数 - 1 までなので、範囲内
+    #[property]
+    #[unchecked]
+    #[doc("範囲の整数を for で回る順に並べた配列を返す。空の範囲は空配列。.rev と .step(k) にも従う。")]
+    def to_array(ro self) -> [int] {
+        step = self._step;
+        if step == 0 { return []; }
+        lo = self.lo;
+        hi = self.hi;
+        if self.incl == 1 {
+            if lo > hi { return []; }
+        } else {
+            if lo >= hi { return []; }
+            hi -= 1;
+        }
+        k = step if step > 0 else -step;
+        span = hi -% lo;
+        # 両端の差が int に収まらない範囲は、端の扱いを反復子に任せる
+        if span < 0 {
+            rest: [int] = [];
+            for v in self { rest.append(v); }
+            return rest;
+        }
+        n = span / k + 1;
+        a: [int] = [0; n];
+        v = lo if step > 0 else hi;
+        for i in n {
+            a[i] = v;
+            v = v +% step;
+        }
+        return a;
+    }
 }
 
 class ArrayIter<T> {
@@ -1714,5 +1748,25 @@ def chr(n: int) -> str {
 def __count_range(n: int) -> Range {
     if n < 0 { return Range(0, 0, 0); }
     return Range(0, n, 0);
+}
+
+# 連番の配列。長さを先に決めて 1 回で確保する。添え字は範囲内
+#[unchecked]
+#[doc("0 から n - 1 までの整数を昇順に並べた配列を返す。n が 0 以下なら空配列。")]
+def iota(n: int) -> [int] {
+    if n <= 0 { return []; }
+    a: [int] = [0; n];
+    for i in n { a[i] = i; }
+    return a;
+}
+
+#[unchecked]
+#[doc("l から r - 1 までの整数を昇順に並べた配列を返す。l が r 以上なら空配列。")]
+def iota(l: int, r: int) -> [int] {
+    if l >= r { return []; }
+    n = r - l;
+    a: [int] = [0; n];
+    for i in n { a[i] = l + i; }
+    return a;
 }
 
