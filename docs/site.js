@@ -236,7 +236,7 @@
     if (reveal(target)) target.scrollIntoView();
   });
 
-  const fine = [...main.querySelectorAll("details.fine")];
+  const fine = [...main.querySelectorAll("details.fine, details.row-detail")];
   if (fine.length) {
     const button = element("button", "fine-toggle", "細則をすべて開く");
     button.type = "button";
@@ -352,7 +352,7 @@
 
     // 目次の枠だけを送り、ページは動かさない
     function show(link, always) {
-      if (!link || side.scrollHeight <= side.clientHeight) return;
+      if (!link || link.closest("details:not([open])") || side.scrollHeight <= side.clientHeight) return;
       const box = side.getBoundingClientRect();
       const row = link.getBoundingClientRect();
       if (always || row.top < box.top + 48 || row.bottom > box.bottom - 24) {
@@ -387,6 +387,7 @@
         if (pageList) chapterOf(old).classList.remove("open");
       }
       current = found;
+      showPlace();
       if (!current) return;
       const link = links.get(current.id);
       link.classList.add("now");
@@ -407,6 +408,16 @@
     addEventListener("scroll", schedule, { passive: true });
     addEventListener("resize", schedule);
 
+    /* lib/ の狭い画面では「目次」の行が上端に残るので、そこに現在地を出す */
+
+    let toggle = null;
+    const sticky = side.parentElement.classList.contains("lib-layout");
+    function showPlace() {
+      if (!toggle || !sticky) return;
+      const link = current ? links.get(current.id) : here;
+      toggle.textContent = link ? `目次 — ${link.textContent}` : "目次";
+    }
+
     /* 絞り込み */
 
     const count = lists.reduce((sum, list) => sum + list.querySelectorAll("a").length, 0);
@@ -419,8 +430,12 @@
       empty.hidden = true;
       side.prepend(input, empty);
 
+      const groups = lists.map((list) => list.closest(".side-group")).filter(Boolean);
+      let opened = null; // 絞り込む前のグループの開閉
+
       const filter = () => {
         const query = normalize(input.value).trim();
+        if (query) opened ??= groups.map((group) => group.open);
         const match = (li) => normalize(li.firstElementChild.textContent).includes(query);
         side.classList.toggle("filtering", query !== "");
         let any = false;
@@ -443,6 +458,14 @@
           any ||= visible;
         }
         empty.hidden = any;
+        // 絞り込み中は該当するグループを開き、終わったら元の開閉に戻す
+        groups.forEach((group, at) => {
+          const visible = !group.querySelector(".side-list").hidden;
+          group.hidden = !visible;
+          if (query) group.open = visible;
+          else if (opened) group.open = opened[at];
+        });
+        if (!query) opened = null;
         if (query) side.scrollTop = 0;
         else show(side.querySelector("a.now") ?? here);
       };
@@ -463,7 +486,7 @@
 
     /* 狭い画面では「目次」の1行にたたむ */
 
-    const toggle = element("button", "side-toggle", "目次");
+    toggle = element("button", "side-toggle", "目次");
     toggle.type = "button";
     toggle.setAttribute("aria-expanded", "false");
     side.prepend(toggle);
@@ -480,6 +503,7 @@
     });
 
     spy();
+    showPlace();
     if (!current) show(here, true);
   }
 })();
