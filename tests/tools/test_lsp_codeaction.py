@@ -143,7 +143,7 @@ for encoding in ("utf-8", "utf-16"):
         # (3) 綴りの候補があるときの置換
         s.fix('count = 1\nprint("日本語", cuont)\n', "もしかして", ["`count` に置換"],
               ['count = 1\nprint("日本語", count)\n'])
-        s.fix('def total(x: int) -> int:\n    return x\nprint("😀", totl(1))\n', "もしかして",
+        s.fix('def total(x: int) -> int:\n    return x\nprint("😀", totall(1))\n', "もしかして",
               ["`total` に置換"], ['def total(x: int) -> int:\n    return x\nprint("😀", total(1))\n'])
         # 候補が無い未定義には案を出さない
         s.none("print(zzzzzz)\n", "定義されていません")
