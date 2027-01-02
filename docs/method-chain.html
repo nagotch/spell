@@ -307,6 +307,32 @@ print((1..=n).to_array.sorted_by(x =&gt; (x % 3, x)))</pre>
 3 6 1 4 2 5</pre>
 </figure>
 
+<h3 id="chain-perms">順列と進数変換</h3>
+<p>
+  順列の全探索は <code>perms(n)</code> か <code>a.perms</code> を <code>for</code> で回します。桁の処理は <code>x.digits(b)</code> で配列にすれば、
+  そのまま配列のメソッドを続けて書けます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [3, 1, 2]
+best = INF
+for p in a.perms:
+    best = min(best, p.from_digits(10) % 7)
+print(best)
+print(2024.digits(10).sum, 2024.digits(10).rev.from_digits(10))
+print([10, 5, 255].map(_.to_base(16)))
+print("1011".from_base(2) + "z".from_base(36))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0
+8 4202
+a 5 ff
+46</pre>
+</figure>
+
 <h3 id="chain-comprehension">内包表記と組み合わせる</h3>
 <p>
   添字を使う変換や、複数の条件は内包表記で書き、結果にメソッドを続けます。添字は <code>.enum</code> で受け取ります。<code>for</code> 節は1つだけです。

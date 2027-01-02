@@ -64,6 +64,7 @@
   </ul>
   <p class="side-h">数学と探索</p>
   <ul class="side-list">
+    <li><a href="perms.html">perms</a></li>
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
@@ -160,6 +161,10 @@
   <tr id="m-sort"><td><code>sort()</code></td><td>昇順に並べ替える（インプレース）。<strong>安定ソートではない</strong>（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr id="m-sorted"><td><code>sorted() -&gt; [T]</code></td><td>並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要。プロパティなので括弧を省略して <code>a.sorted</code> とも書ける</td></tr>
   <tr id="m-unique"><td><code>unique() -&gt; [T]</code></td><td>最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)。プロパティ（<code>a.unique</code> とも書ける）</td></tr>
+  <tr id="m-next_perm"><td><code>next_perm() -&gt; bool</code></td><td>辞書順で次の順列にその場で書き換えて <code>true</code>。最後の順列（降順）なら昇順に戻して <code>false</code>。重複する要素があっても異なる順列を 1 回ずつ辿り、空と 1 要素は <code>false</code>。要素型に <code>__lt__</code> が必要。O(n)</td></tr>
+  <tr id="m-prev_perm"><td><code>prev_perm() -&gt; bool</code></td><td>辞書順で前の順列にその場で書き換えて <code>true</code>。最初の順列（昇順）なら降順に戻して <code>false</code>。O(n)</td></tr>
+  <tr id="m-perms"><td><code>perms</code></td><td>昇順に並べた状態から、異なる順列を辞書順にすべて辿る反復対象（プロパティ。<code>for p in a.perms:</code>）。元の配列は変わらない。詳しくは <a href="perms.html">perms</a></td></tr>
+  <tr id="m-from_digits"><td><code>from_digits(b: int) -&gt; int</code></td><td><code>[int]</code> 専用。<b>上位の桁が先頭</b>の配列を <code>b</code> 進法（<code>b &gt;= 2</code>）の整数にする。空配列は 0。各要素の範囲は調べない（<code>[1, 12].from_digits(10)</code> は 22）。<code>b &lt; 2</code> は実行時エラー</td></tr>
   <tr id="m-compress"><td><code>compress() -&gt; [int]</code></td><td>座標圧縮。各要素を、配列内の異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列。元の配列は変わらず、空配列は空。要素型に <code>__lt__</code> と <code>__eq__</code> が必要。<code>[int]</code> は基数ソートで O(n)（<code>--backend=asm</code> では O(n log n)）、その他は O(n log n)。Dict は使わない。プロパティ（<code>a.compress</code> とも書ける）。順位から元の値を引くには <code>a.sorted.unique</code> か <a href="compress.html">Compress</a> を使う</td></tr>
   <tr id="m-cumsum"><td><code>cumsum() -&gt; [T]</code></td><td>先頭から + で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要。プロパティ（<code>a.cumsum</code> とも書ける）</td></tr>
   <tr id="m-scan"><td><code>scan(f: fn(T, T) -&gt; T) -&gt; [T]</code></td><td>先頭要素を種に f を左から適用した途中結果の新しい配列。空配列は空</td></tr>

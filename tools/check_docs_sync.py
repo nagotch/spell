@@ -76,6 +76,7 @@ PAGE_CLASSES = {
     "str": ["str", "StrIter"],
     "range": ["Range", "RangeIter"],
     "int": ["int"],
+    "perms": ["Permutations"],
 }
 
 # std には無いが、ドキュメントに書いてよい名前（コンパイラ組み込み）。
