@@ -73,7 +73,8 @@ PAGES = [
              "負の添え字は末尾から数える。<code>i</code> の範囲外と <code>v</code> が空文字列の場合は実行時エラー"
              "（<code>for</code> の書き戻しは空文字列なら何もしない）。<code>v</code> が <code>str</code> 以外ならコンパイルエラー。"
              "書き込み前に受け手を複製して付け替えるため、変数に代入した別名やリテラルなどの共有先は変わらない"
-             "（ただし <code>__setitem__</code> の直接呼び出しは複製を通らない）", "setitem"),
+             "（ただし <code>__setitem__</code> の直接呼び出しは複製を通らない）。"
+             "評価順は右辺 → 対象 → 添え字 → 格納", "setitem"),
             ("s?[i]", "安全添え字。範囲内かどうかを返し、比較の中では範囲外が比較全体を偽にする"
              "（詳しくは <a href=\"array.html\">array</a> の安全添え字の節）", "safeindex"),
             ("s[i:j]", "スライス。i 以上 j 未満の部分文字列（新しい <code>str</code>）。"
@@ -84,7 +85,7 @@ PAGES = [
             ("s + n / n + s / s - n / s - t", "文字演算。<code>s</code> と <code>t</code> が長さ1の文字列のとき、"
              "<code>s + n</code>・<code>n + s</code> は文字コードに <code>n</code> を足した（下位1バイトに丸めた）長さ1の文字列、"
              "<code>s - n</code> は引いた文字列、<code>s - t</code> は文字コードの差（<code>int</code>）。"
-             "長さが1でない文字列には実行時エラー「エラー: 文字演算には長さ1の文字列が必要です」。"
+             "長さが1でない文字列には（リテラルでも）実行時エラー「エラー: 文字演算には長さ1の文字列が必要です」。"
              "文字列と整数の自動変換ではない", "charop"),
             ("s == t / s != t", "中身の比較（<code>__eq__</code> / <code>__ne__</code>）", "eq"),
             ("s < t / s <= t / s > t / s >= t", "辞書順（文字コードの列としての大小）。共通部分が等しければ短い方が小さい"
@@ -204,7 +205,7 @@ PAGES = [
             ("a / b", "床除算（Python 式）。<code>-7 / 2</code> は <code>-4</code>（<code>__div__</code>）", "div"),
             ("a % b", "床除算に合わせた剰余。<code>-7 % 2</code> は <code>1</code>（<code>__mod__</code>）", "mod"),
             ("a == b ほか", "比較（<code>__eq__</code> / <code>__ne__</code> / <code>__lt__</code> / <code>__le__</code>）。"
-             "<code>bool</code> との比較もできます", "eq"),
+             "<code>bool</code> との比較もできます。<code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて解決される", "eq"),
             ("__hash__()", "恒等（値そのもの）。<code>Dict</code> のキーに使える", "hash"),
             ("__str__()", "10進表記。負数もそのまま変換できる", "str"),
         ]),
@@ -349,7 +350,8 @@ PAGES = [
             ("a[i]", "要素の読み書き。添え字の許可範囲は下の「添え字の範囲」参照", "getitem"),
             ("a?[i][j]...", "安全添え字。全段の範囲を検査する読み取り専用の形（下の「安全添え字」参照）", "safeindex"),
             ("a[i:j]", "スライス。i 以上 j 未満の部分配列（要素をコピーした新しい配列）。"
-             "端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める", "slice"),
+             "端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める。j が i 未満なら空。"
+             "ステップ <code>a[i:j:k]</code> は無く、代入先にも安全添え字の中にも書けない（コンパイルエラー）", "slice"),
             ("append(v) -> int", "末尾に要素を足し、新しい要素数を返す。コンパイラが処理する組み込み操作"
              "（下の「append と値セマンティクス」参照）", "append"),
             ("a + b", "連結した新しい配列（<code>__add__</code>）", "add"),
@@ -393,20 +395,25 @@ PAGES = [
             ("sum(f: fn(T) -> U) -> U", "各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせる。中間配列は作らない（<code>a.sum(_ * _)</code>、<code>a.sum(_.len)</code>）。"
              "<code>U</code> が <code>int</code>・<code>inf</code> なら空配列は <code>0</code>、それ以外（<code>float</code>・<code>str</code>・<code>mint99</code> など）は <code>sum()</code> と同じく実行時エラー。"
              "<code>int</code> の和は <code>sum()</code> と同じく巻き戻る。<code>U</code> が <code>bool</code> ならコンパイルエラー（個数は <code>count_if</code>）。"
-             "引数が範囲の字面（<code>l..r</code>）か単独の <code>_</code> のときは区間和の範囲と読む", "sum_fn"),
+             "引数が範囲の字面（<code>l..r</code>）か単独のプレースホルダ（<code>_</code> や <code>_2</code>）のときは区間和の範囲と読む"
+             "（<code>qs.map(a.sum(_[0].._[1]))</code> の <code>_</code> は外側の <code>map</code> の引数）。"
+             "<code>a.filter(p).sum(f)</code> とつなげた場合も、<code>p</code> と <code>f</code> が外を書き換えず失敗もしない式なら1つのループにまとめる", "sum_fn"),
             ("sum(f: fn(int, T) -> U) -> U", "<code>f(添え字, 要素)</code> の値を足し合わせる（<code>a.sum((i, x) =&gt; i * x)</code>、<code>a.sum(_1 * _2)</code>）。添え字は 0 始まり。"
              "空配列・<code>bool</code>・巻き戻りの扱いは <code>sum(f)</code> の 1 引数版と同じ", "sum_indexed"),
             ("sum(l..r) -> int", "<code>[int]</code> 専用の区間和。半開区間 [l, r) の和を返す。初回の呼び出しで累積和のキャッシュを作り、"
              "以降は O(1)。配列が書き換えられるとキャッシュは自動で無効になり、次回に作り直される。"
              "範囲の扱いはスライスと同じ（負の境界は末尾から数え、範囲外は端に丸め、上限が下限以下なら 0）。"
-             "<code>a.sum(l..=r)</code> や Range 値もそのまま渡せる。<code>[inf]</code> や <code>[str]</code> ではコンパイルエラー", "sum_range"),
+             "<code>a.sum(l..=r)</code> や Range 値もそのまま渡せる。<code>[inf]</code> や <code>[str]</code> ではコンパイルエラー。"
+             "要素のアドレスを取る（<code>&amp;a[i]</code>）など、キャッシュの無効化を追えない書き換え経路ができた配列では、"
+             "以降の区間和は直接計算に切り替わる（値は常に正しく、速度だけが変わる）", "sum_range"),
             ("min() -> T / max() -> T", "最小・最大の要素。要素型に <code>__lt__</code> が必要。"
              "空の配列では実行時エラー（「空の配列の min は取れません」「空の配列の max は取れません」）。"
              "debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する。"
              "<code>min_by</code> / <code>max_by</code> も同様。プロパティ（<code>a.min</code> / <code>a.max</code> とも書ける）", "min"),
             ("any() -> bool / any(pred: fn(T) -> bool) -> bool / any(pred: fn(int, T) -> bool) -> bool", "真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。空配列は <code>false</code>。0引数版は括弧を省略して <code>a.any</code> とも書ける。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "any"),
             ("all() -> bool / all(pred: fn(T) -> bool) -> bool / all(pred: fn(int, T) -> bool) -> bool", "全要素が真とみなせるか（または <code>pred</code> を満たすか）を短絡評価で返す。空配列は <code>true</code>。0引数版は括弧を省略して <code>a.all</code> とも書ける。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "all"),
-            ("count(v: T) -> int", "<code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する", "count"),
+            ("count(v: T) -> int", "<code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する"
+             "（<code>__eq__</code> があればそれ、無ければ同一性）", "count"),
             ("__contains__(v: T) -> bool", "<code>v</code> と等しい要素があるかどうか"
              "（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する", "in"),
             ("rev", "逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）", "rev"),
@@ -420,11 +427,12 @@ PAGES = [
              "<code>__lt__</code> を持つクラスなど。<code>bool</code> は不可）。キーの整列は最悪 O(n log n)。"
              "LLVM の <code>int</code> キーは基数ソートで O(n)", "sorted_by"),
             ("sort_with(cmp: fn(T, T) -> bool)", "比較関数 <code>cmp(a, b)</code>（<code>a</code> が <code>b</code> より厳密に前なら真。C++ 式）で"
-             "インプレースに安定ソートする。<code>ro</code> の配列には呼べない", "sort_with"),
+             "インプレースに安定ソートする。<code>ro</code> の配列には呼べない。比較関数は厳密弱順序を満たすことが前提で、"
+             "呼び出しごとに順序関係が変わる状態付きクロージャなどを渡した場合の並び順は未規定（添字が範囲外へ出ることはない）", "sort_with"),
             ("sorted_with(cmp: fn(T, T) -> bool) -> [T]", "比較関数 <code>cmp</code> で安定ソートした新しい配列。最悪 O(n log n)", "sorted_with"),
             ("min_by(key: fn(T) -> U) -> T / max_by(key: fn(T) -> U) -> T", "キー関数の値が最小・最大の要素。同点時は先に現れた要素。"
              "<code>key</code> は各要素について1回だけ評価される。空の配列では <code>min()</code> / <code>max()</code> と同じ実行時エラー", "min_by"),
-            ("map(f: fn(T) -> U) -> [U] / map(f: fn(int, T) -> U) -> [U]", "各要素へ <code>f</code> を適用した結果を元の順で集めた新しい配列。<code>void</code> を返す関数は渡せない。<code>f</code> を 2 引数にすると (添え字, 要素) を受ける（下記）", "map"),
+            ("map(f: fn(T) -> U) -> [U] / map(f: fn(int, T) -> U) -> [U]", "各要素へ <code>f</code> を適用した結果を元の順で集めた新しい配列。要素型は <code>f</code> の戻り型から推論する。<code>void</code> を返す関数は渡せない。<code>f</code> を 2 引数にすると (添え字, 要素) を受ける（下記）", "map"),
             ("filter(pred: fn(T) -> bool) -> [T] / filter(pred: fn(int, T) -> bool) -> [T]", "<code>pred</code> を満たす要素だけを元の順で集めた新しい配列。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける（下記）", "filter"),
             ("count_if(pred: fn(T) -> bool) -> int / count_if(pred: fn(int, T) -> bool) -> int", "<code>pred</code> を満たす要素の個数。<code>pred</code> を 2 引数にすると (添え字, 要素) を受ける", "count_if"),
             ("find_if(pred: fn(T) -> bool) -> int", "<code>pred</code> を満たす最初の要素の0始まりの添字（短絡評価）。見つからなければ <code>-1</code>", "find_if"),
@@ -435,7 +443,10 @@ PAGES = [
               "2 引数のラムダ <code>(i, x) =&gt; ...</code>、複数文の <code>(i, x) =&gt;:</code>、関数名や関数型の値が使え、引数の型は推論されます。"
               "プレースホルダは番号の最大が引数の個数になり、<code>_1</code> が添え字、<code>_2</code> が要素です。"
               "<code>_</code> や <code>_1</code> だけの式は 1 引数なので <code>_1</code> は要素を指します（添え字だけを使うなら <code>(i, x) =&gt; i</code> と書きます）。"
-              "<code>filter</code> の後ろの <code>map</code> などが受ける添え字は、絞り込んだ後の配列での位置です。"),
+              "<code>filter</code> の後ろの <code>map</code> などが受ける添え字は、絞り込んだ後の配列での位置です。"
+              "同じ名前に 1 引数と 2 引数の定義があり、1 引数版が要素を受けられるなら、1 引数版を使います。"),
+        ("p", "関数を受け取るメソッド（<code>sort_by</code>・<code>sort_with</code>・<code>min_by</code>・<code>find_if</code>・<code>map</code> など）には、"
+              "どれもプレースホルダ（<code>_ * 2</code>、<code>_1 &gt; _2</code>）、<code>=&gt;</code> ラムダ、名前付き関数のいずれでも渡せます。"),
         ("h2", "添え字の範囲"),
         ("p", "通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から "
               "<code>n - 1</code> までです。負の添え字は末尾から数え（<code>a[-1]</code> は最後の要素、"
@@ -452,6 +463,16 @@ PAGES = [
               "（<code>!=</code> でも <code>false</code>）になります。対象と各添え字はちょうど1回だけ評価され、"
               "範囲チェックは浅い段から順に短絡します。対象にできるのは配列と <code>str</code> だけで、"
               "代入先には使えず、連鎖比較の中でも使えません（どちらもコンパイルエラー）。"),
+        ("p", "<code>Dict</code> や <code>__getitem__</code> を持つクラスには使えません。対象の型が分からない場合は、"
+              "範囲チェックを組み立てられないためコンパイルエラーになります（型注釈で型を明示してください）。"
+              "添え字に <code>Pos2</code> / <code>Pos3</code> を渡すと、座標添え字と同じ展開を安全化したものになります。"
+              "要素が <code>str</code> の配列では末尾の文字列も1段と数え、文字列の長さも範囲チェックに含めます。"
+              "文字列の段の要素は通常の <code>s[i]</code> と同じです。"),
+        ("h2", "大きすぎる配列"),
+        ("p", "配列の生成（<code>[0] * n</code> や内包表記）、繰り返し、コピー、連結、<code>append</code> で要素数やバイト数の計算があふれるか、"
+              "メモリを確保できない場合は、実行時エラー「エラー: 配列が大きすぎます（要素数 N）」で停止します（提出モードでも同じです）。"
+              "文字列の繰り返し <code>s * n</code> も同じです。繰り返しの積が <code>int</code> を超えるときは「元の長さ×回数」の形で示します。"
+              "<code>--debug</code> では行番号が付きます（積が <code>int</code> を超える配列の繰り返しでは付かないことがあります）。"),
         ("h2", "append と値セマンティクス"),
         ("p", "<code>append</code> は prelude のメソッドではなく、コンパイラが処理する組み込み操作です"
               "（メソッドでは呼び出し元の変数を付け替えられないため）。対象にできるのは、変数・フィールド・"
@@ -646,6 +667,8 @@ PAGES = [
         "例外は、値が参照クラス（利用者定義の "
         "<code>class</code> など）か、それを含むタプル・値クラスの場合です。返した実体への変更が失われないように、"
         "<strong>読み取りでも登録します</strong>。この添え字は無印引数からは使えません。無印引数からは <code>get(k)</code> で登録済みの値を調べます。",
+        "クラスのゼロ値は、コンストラクタの引数をゼロ値にして構築したものです。"
+        "関数型などゼロ値を作れない型では、ファクトリが必須です。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
@@ -663,6 +686,8 @@ PAGES = [
         ("h2", "キーに使える型"),
         ("p", "キーに使えるのは <code>__hash__</code> と <code>__eq__</code> を持つ型で、等しいキーは等しいハッシュを返す必要があります。"
               "<code>int</code> / <code>bool</code> / <code>str</code> / 配列 / <code>Pos2</code> / <code>Pos3</code> などが使えます。"
+              "提出モードでは、キーの位置を決めるときに実行ごとの乱数を混ぜ、整数のキーを狙って衝突させる入力を防ぎます"
+              "（<code>__hash__</code> の値と反復の順序は変わりません。文字列・配列・タプルの <code>__hash__</code> 自体が衝突する入力は防げません）。"
               "<code>Dict</code> 自身には <code>__hash__</code> が無いため、辞書をキーにはできません。"
               "また <code>__str__</code> も無いため、辞書そのものを出力することはできません。"),
         ("h2", "反復"),
@@ -855,9 +880,13 @@ PAGES = [
         "型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、"
         "ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code>、型を引数として渡す "
         "<code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の各形で書けます。",
+        "ファクトリを省略すると、バッファの埋め草には要素型のゼロ値を使います。"
+        "<code>int</code> / <code>inf</code> は 0、<code>bool</code> は偽、<code>str</code> は空文字列、<code>Pos2</code> / <code>Pos3</code> は原点、配列は新しい空配列です。"
+        "タプルは各要素のゼロ値から作り、クラスはコンストラクタの引数をゼロ値で補って構築します。"
+        "型を引数として渡す形も同じ規則でファクトリを補います。関数型など、ゼロ値を合成できない要素型ではファクトリを明示してください。",
         "出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / "
         "<code>__pop_back__</code> / <code>__pop_front__</code> で、公開メソッドはその薄いラッパーです。"
-        "矢印演算子でも出し入れできます。",
+        "矢印演算子でも出し入れできます。内部フィールド <code>buf</code> / <code>head</code> / <code>n</code> は <code>private</code> です。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
@@ -918,7 +947,8 @@ PAGES = [
         "構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、"
         "<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。"
         "<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> や <code>min(_1, _2)</code> など）を渡せます。",
-        "二項演算を保持するフィールド <code>op</code> は <code>private</code> です。",
+        "二項演算を保持するフィールド <code>op</code> は <code>private</code> です。"
+        "通常の <code>class</code>（参照クラス）なので、代入した変数は同じ木を指します。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
@@ -1001,6 +1031,7 @@ PAGES = [
         "<code>composition(f, g)</code> は「<code>g</code> を適用した後に <code>f</code> を適用する」合成を返します"
         "（AtCoder Library と同じ規約）。<code>op</code> / <code>mapping</code> / <code>composition</code> には、"
         "名前付き関数か <code>fn</code> 型の注釈つき変数へ入れたラムダを渡してください。",
+        "通常の <code>class</code>（参照クラス）で、代入した変数は同じ木を指します。"
         "<code>get</code> と <code>prod</code> は遅延作用を子に伝播するため、引数経由で呼ぶには <code>rw</code> が必要です。",
     ],
     "sections": [
@@ -1139,6 +1170,7 @@ PAGES = [
         "<code>merge</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、"
         "操作の償却計算量はアッカーマン関数の逆関数のオーダーになります。"
         "内部は AtCoder Library と同じく配列1本で、根には要素数の負数を、それ以外には親の添え字を持ちます。",
+        "通常の <code>class</code>（参照クラス）なので、代入した変数は同じ集合の状態を共有します。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
@@ -1570,7 +1602,8 @@ PAGES = [
         "（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、"
         "<code>__hash__</code> があるため <a href=\"dict.html\">Dict</a> のキーにできます。",
         "次元を型引数に取るクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos&lt;2&gt;</code> と同じ型です。"
-        "<a href=\"pos3.html\">Pos3</a>（<code>Pos&lt;3&gt;</code>）と混ぜた演算・比較・代入はコンパイルエラーになります。",
+        "<a href=\"pos3.html\">Pos3</a>（<code>Pos&lt;3&gt;</code>）と混ぜた演算・比較・代入はコンパイルエラーになります。"
+        "型引数 <code>N</code> は 2 か 3 だけです。",
     ],
     "sections": [
         ("h2", "フィールド"),
@@ -1585,7 +1618,7 @@ PAGES = [
             ("p < q / p <= q", "辞書順（x、次に y の順で比較）", "lt"),
             ("dist2(o: Pos2) -> int / dist2() -> int", "<code>o</code> との（引数なしは原点との）ユークリッド距離の2乗", "dist2"),
             ("manhattan(o: Pos2) -> int / manhattan() -> int", "<code>o</code> との（引数なしは原点との）マンハッタン距離（成分の差の絶対値の和）", "manhattan"),
-            ("p[i]", "成分の読み取り。<code>p[0]</code> が x、<code>p[1]</code> が y。範囲外は検査されない", "getitem"),
+            ("p[i]", "成分の読み取り。<code>p[0]</code> が x、<code>p[1]</code> が y。範囲外は検査されない（0 以外の添え字はすべて <code>y</code>）", "getitem"),
             ("__hash__()", "成分からのハッシュ。<code>Dict</code> のキーに使える", "hash"),
             ("__str__()", "空白区切り（<code>\"1 2\"</code> の形）", "str"),
         ]),
@@ -2712,6 +2745,7 @@ PAGES = [
         "<code>[{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}]</code> です。",
         "配列は値セマンティクスなので、<code>d = DIR4</code> で束縛したコピーを書き換えても定数そのものは汚れません。"
         "予約語ではないため、同じ型のグローバル変数で上書きしたり、ローカル変数で影にしたりもできます。",
+        "定数そのものへの添え字代入は、通常のグローバル変数と同じく、自分のプログラム内では効きます。",
     ],
     "sections": [
         ("example", {

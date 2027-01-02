@@ -146,7 +146,7 @@
 type Pos2 = Pos&lt;2&gt;</pre>
 </figure>
 <p>グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます。</p>
-<p>次元を型引数に取るクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos&lt;2&gt;</code> と同じ型です。<a href="pos3.html">Pos3</a>（<code>Pos&lt;3&gt;</code>）と混ぜた演算・比較・代入はコンパイルエラーになります。</p>
+<p>次元を型引数に取るクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos&lt;2&gt;</code> と同じ型です。<a href="pos3.html">Pos3</a>（<code>Pos&lt;3&gt;</code>）と混ぜた演算・比較・代入はコンパイルエラーになります。型引数 <code>N</code> は 2 か 3 だけです。</p>
 <h2 id="search-フィールド">フィールド</h2>
 <table>
   <tr><th>名前</th><th>型</th><th>内容</th></tr>
@@ -162,7 +162,7 @@ type Pos2 = Pos&lt;2&gt;</pre>
   <tr id="m-lt"><td><code>p &lt; q / p &lt;= q</code></td><td>辞書順（x、次に y の順で比較）</td></tr>
   <tr id="m-dist2"><td><code>dist2(o: Pos2) -&gt; int / dist2() -&gt; int</code></td><td><code>o</code> との（引数なしは原点との）ユークリッド距離の2乗</td></tr>
   <tr id="m-manhattan"><td><code>manhattan(o: Pos2) -&gt; int / manhattan() -&gt; int</code></td><td><code>o</code> との（引数なしは原点との）マンハッタン距離（成分の差の絶対値の和）</td></tr>
-  <tr id="m-getitem"><td><code>p[i]</code></td><td>成分の読み取り。<code>p[0]</code> が x、<code>p[1]</code> が y。範囲外は検査されない</td></tr>
+  <tr id="m-getitem"><td><code>p[i]</code></td><td>成分の読み取り。<code>p[0]</code> が x、<code>p[1]</code> が y。範囲外は検査されない（0 以外の添え字はすべて <code>y</code>）</td></tr>
   <tr id="m-hash"><td><code>__hash__()</code></td><td>成分からのハッシュ。<code>Dict</code> のキーに使える</td></tr>
   <tr id="m-str"><td><code>__str__()</code></td><td>空白区切り（<code>"1 2"</code> の形）</td></tr>
 </table>

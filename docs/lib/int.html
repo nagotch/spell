@@ -151,7 +151,7 @@
   <tr><td><code>a + b / a - b / a * b</code></td><td>加減乗（<code>__add__</code> / <code>__sub__</code> / <code>__mul__</code>）</td></tr>
   <tr id="m-div"><td><code>a / b</code></td><td>床除算（Python 式）。<code>-7 / 2</code> は <code>-4</code>（<code>__div__</code>）</td></tr>
   <tr id="m-mod"><td><code>a % b</code></td><td>床除算に合わせた剰余。<code>-7 % 2</code> は <code>1</code>（<code>__mod__</code>）</td></tr>
-  <tr id="m-eq"><td><code>a == b ほか</code></td><td>比較（<code>__eq__</code> / <code>__ne__</code> / <code>__lt__</code> / <code>__le__</code>）。<code>bool</code> との比較もできます</td></tr>
+  <tr id="m-eq"><td><code>a == b ほか</code></td><td>比較（<code>__eq__</code> / <code>__ne__</code> / <code>__lt__</code> / <code>__le__</code>）。<code>bool</code> との比較もできます。<code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて解決される</td></tr>
   <tr id="m-hash"><td><code>__hash__()</code></td><td>恒等（値そのもの）。<code>Dict</code> のキーに使える</td></tr>
   <tr id="m-str"><td><code>__str__()</code></td><td>10進表記。負数もそのまま変換できる</td></tr>
 </table>

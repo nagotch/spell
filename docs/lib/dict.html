@@ -147,6 +147,7 @@
 <p><code>Dict&lt;str, int&gt;()</code> や <code>d: Dict&lt;str, int&gt; = Dict()</code> で作ります。無いキーの既定値は値の型のゼロ値（<code>0</code>、偽、空文字列、空配列など）です。変えたいときだけ <code>Dict(() =&gt; INF)</code> のようにファクトリを渡します。</p>
 <p>読み取り <code>d[k]</code> は、キーが無ければ既定値を返すだけで、登録しません。登録するのは書き込み先として使ったときだけです（<code>d[k] = v</code>、<code>d[k] += 1</code>、<code>d[k] &lt;- v</code>、<code>d[k][j] = v</code>、<code>d[k].x = v</code>、<code>d[k].sort()</code> のような値を書き換えるメソッド）。</p>
 <p>例外は、値が参照クラス（利用者定義の <code>class</code> など）か、それを含むタプル・値クラスの場合です。返した実体への変更が失われないように、<strong>読み取りでも登録します</strong>。この添え字は無印引数からは使えません。無印引数からは <code>get(k)</code> で登録済みの値を調べます。</p>
+<p>クラスのゼロ値は、コンストラクタの引数をゼロ値にして構築したものです。関数型などゼロ値を作れない型では、ファクトリが必須です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
@@ -161,7 +162,7 @@
   <tr id="m-len"><td><code>len</code></td><td>エントリ数（プロパティとして <code>d.len</code> と書く）</td></tr>
 </table>
 <h2 id="search-キーに使える型">キーに使える型</h2>
-<p>キーに使えるのは <code>__hash__</code> と <code>__eq__</code> を持つ型で、等しいキーは等しいハッシュを返す必要があります。<code>int</code> / <code>bool</code> / <code>str</code> / 配列 / <code>Pos2</code> / <code>Pos3</code> などが使えます。<code>Dict</code> 自身には <code>__hash__</code> が無いため、辞書をキーにはできません。また <code>__str__</code> も無いため、辞書そのものを出力することはできません。</p>
+<p>キーに使えるのは <code>__hash__</code> と <code>__eq__</code> を持つ型で、等しいキーは等しいハッシュを返す必要があります。<code>int</code> / <code>bool</code> / <code>str</code> / 配列 / <code>Pos2</code> / <code>Pos3</code> などが使えます。提出モードでは、キーの位置を決めるときに実行ごとの乱数を混ぜ、整数のキーを狙って衝突させる入力を防ぎます（<code>__hash__</code> の値と反復の順序は変わりません。文字列・配列・タプルの <code>__hash__</code> 自体が衝突する入力は防げません）。<code>Dict</code> 自身には <code>__hash__</code> が無いため、辞書をキーにはできません。また <code>__str__</code> も無いため、辞書そのものを出力することはできません。</p>
 <h2 id="search-反復">反復</h2>
 <p><code>for k in d</code> はキーを挿入順に列挙します。反復は開始時点のキー並びのスナップショットに対するもので、反復中に増えたキーは列挙されません。反復子（DictIter）には書き戻しが無いため、ループ変数への代入はコンパイルエラーになります。条件に辞書を書くと「空でなければ真」で判定されます。</p>
 <figure class="code">
