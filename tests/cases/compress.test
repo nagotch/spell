@@ -1,0 +1,365 @@
+# 座標圧縮の配列メソッド `a.compress` と `Compress<T>`
+
+=== array-compress
+--- run
+# 順位の値、空、チェーン、元の配列を変えないこと、要素型
+value class P:
+    v: int
+    def __lt__(ro self, o: P) -> bool:
+        return self.v < o.v
+    def __eq__(ro self, o: P) -> bool:
+        return self.v == o.v
+
+def main():
+    a = [100, 5, 100, 20]
+    print(a.compress)
+    print(a)
+    e: [int] = []
+    print(e.compress.len)
+    print([7].compress, [7, 7, 7].compress)
+    print([3, -9223372036854775807, 9223372036854775807, 3].compress)
+    print(["b", "a", "b", "c"].compress)
+    print([2.5, -1.0, 2.5, 0.0, -0.0].compress)
+    x: [inf] = [INF, 3, -INF, 3]
+    print(x.compress)
+    print([(1, 2), (0, 5), (1, 2), (1, 1)].compress)
+    print([[2], [1, 5], [2], []].compress)
+    print([P(3), P(1), P(3), P(2)].compress)
+    print(a.compress.max + 1, a.compress.compress.sum, a.rev.compress, a[1:3].compress)
+    g = [[5, 1, 5], [2, 2, 2]]
+    print(g.map(_.compress))
+    print(g[0])
+--- out
+2 0 2 1
+100 5 100 20
+0
+0 0 0 0
+1 0 2 1
+1 0 1 2
+2 0 2 1 1
+2 1 0 1
+2 0 2 1
+2 1 2 0
+2 0 2 1
+3 5 1 2 0 2 0 1
+1 0 1
+0 0 0
+5 1 5
+
+=== array-compress-random
+--- run
+# 乱数列を、比較だけで数えた順位と突き合わせる（基数ソートに切り替わる長さを含む）
+def main():
+    x = 12345
+    for n in [1, 2, 3, 16, 17, 63, 64, 65, 300, 2000]:
+        for m in [1, 3, 1000000007]:
+            a = [0] * n
+            for i in n:
+                x = x *% 6364136223846793005 +% 1442695040888963407
+                a[i] = (x >> 20) % m - m / 2
+            vals = a.sorted.unique
+            want = a.map(v => first_true(0..vals.len, k => vals[k] >= v))
+            if a.compress != want:
+                print("NG", n, m)
+            c = Compress(a)
+            if c.vals != vals or c.map(a) != want:
+                print("NG class", n, m)
+    print("ok")
+--- out
+ok
+
+=== class-queries
+--- run
+def main():
+    a = [100, 5, 100, 20]
+    cc = Compress(a)
+    print(cc.len, cc.vals)
+    print(cc.id(5), cc.id(20), cc.id(100), cc.id(-1), cc.id(21), cc.id(1000))
+    print(cc.val(0), cc[2], cc[-1])
+    print(cc.has(20), cc.has(21), cc.has(1000))
+    print(cc.lower_bound(20), cc.upper_bound(20), cc.upper_bound(0), cc.upper_bound(100))
+    print(cc.map(a), cc.map([]).len)
+    print(cc)
+    print(a)
+--- out
+3 5 20 100
+0 1 2 0 2 3
+5 100 100
+true false false
+1 2 0 3
+2 0 2 1 0
+5 20 100
+100 5 100 20
+
+=== class-incremental
+--- run
+# 空で作って足し、build してから引く。build 後の追加もできる
+def main():
+    d = Compress<int>()
+    print(d.len, d.has(1), d.id(3), d.vals.len, d.upper_bound(0))
+    d.build()
+    d.add(7)
+    d.add(3)
+    d.add_all([7, 1, 3])
+    d.build()
+    d.build()
+    print(d.len, d.vals, d.map([1, 3, 7]))
+    d.add(5)
+    d.build()
+    print(d.vals, d.id(5))
+    d.add_all(d.vals)
+    d.build()
+    print(d.vals)
+    d.add_all([])
+    d.build()
+    print(d.len)
+--- out
+0 false 0 0 0
+3 1 3 7 0 1 2
+1 3 5 7 2
+1 3 5 7
+4
+
+=== class-value-semantics
+--- run
+# 代入は独立した複製。構築に使った配列と vals の書き換えは届かない
+def query(ro c: Compress<int>, x: int) -> int:
+    return c.id(x)
+
+def make(a: [int]) -> Compress<int>:
+    return Compress(a)
+
+def extend(rw c: Compress<int>, x: int):
+    c.add(x)
+    c.build()
+
+g = Compress([10, 30, 20])
+
+def glob() -> int:
+    return g.id(30) + g.len
+
+def main():
+    a = [4, 2, 4]
+    cc = Compress(a)
+    a[0] = 99
+    v = cc.vals
+    v[0] = -1
+    print(cc.vals, v)
+    u = cc
+    extend(u, 1)
+    print(cc.len, u.len, cc == u, cc == Compress([2, 4, 4]))
+    extend(cc, 1)
+    print(cc == u)
+    print(query(cc, 4), make([9, 8]).id(9), make([1]).len)
+    print(glob())
+    cs = [Compress([2, 1]), Compress<int>()]
+    print(cs[0].len, cs[1].len)
+--- out
+2 4 -1 4
+2 3 false true
+true
+2 1 1
+5
+2 0
+
+=== class-element-types
+--- run
+value class P:
+    v: int
+    def __lt__(ro self, o: P) -> bool:
+        return self.v < o.v
+    def __eq__(ro self, o: P) -> bool:
+        return self.v == o.v
+
+def main():
+    s = Compress(["pear", "apple", "pear"])
+    print(s.len, s.id("pear"), s[0], s.has("fig"), s.map(["apple", "pear"]))
+    t = Compress<(int, int)>()
+    t.add((1, 2))
+    t.add((0, 9))
+    t.add((1, 2))
+    t.build()
+    print(t.id((1, 2)), t.len)
+    f = Compress<float>([1.5, -2.0, 1.5])
+    print(f.len, f.id(1.5))
+    p = Compress([P(3), P(1), P(3), P(2)])
+    print(p.len, p.id(P(2)), p[0].v, p.has(P(9)))
+--- out
+2 1 apple false 0 1
+1 2
+2 1
+3 1 1 false
+
+=== class-rebuild-memory
+--- run
+# str を持つ表を何度も作り直しても、メモリが上限に収まる
+def main():
+    total = 0
+    for it in 2000:
+        words = [f"w{(i * 7 + it) % 50}" for i in 100]
+        c = Compress(words)
+        c.add(f"z{it}")
+        c.add_all(words)
+        c.build()
+        total += c.len + words.compress.max
+    print(total)
+--- ulimit-v 262144
+--- out
+200000
+
+=== class-not-built
+--- runtime-error
+def main():
+    c = Compress<int>()
+    c.add(1)
+    print(c.len)
+--- message
+Compress に値を追加したあとは build() が必要です
+
+=== class-not-built-after-add-all
+--- runtime-error
+# build 済みの表に足したあとも、古い内容は引けない
+def main():
+    c = Compress([1, 2])
+    c.add_all([3])
+    print(c.id(1))
+--- message
+Compress に値を追加したあとは build() が必要です
+
+=== class-val-out-of-range
+--- runtime-error
+def main():
+    c = Compress([1, 2])
+    i = 5
+    print(c.val(i))
+--- message
+添え字が範囲外です
+
+=== compress-needs-order
+--- error
+class Q:
+    v: int
+    def __init__(self, v: int):
+        self.v = v
+
+def main():
+    a = [Q(1)]
+    print(a.compress)
+--- message
+演算子`<`は定義されていません
+
+=== read-only-add
+--- error
+def f(ro c: Compress<int>):
+    c.add(1)
+
+def main():
+    c = Compress<int>()
+    f(c)
+--- message
+読み取り専用の引数`c`
+
+=== submit-mode
+--- script
+cat > a.sp <<'SP'
+a = [100, 5, 100, 20]
+c = Compress(a)
+print(a.compress)
+print(c.len, c.id(20), c.id(1000), c.upper_bound(100), c[1], c.map(a))
+SP
+"$SPELL" -o a a.sp
+./a > actual
+printf '2 0 2 1\n3 1 3 3 20 2 0 2 1\n' > expected
+diff -u expected actual
+
+=== complexity-array
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 200000)
+a = in[n]
+b = a.compress
+cnt = [0] * n
+for x in b:
+    cnt[x] += 1
+print(cnt.max)
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep -F 'プログラム全体の最悪時間計算量' actual
+grep -F 'O(B(stdin) + n) ' actual
+! grep -F '未推定:' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 200000)
+a = in<(int, int)>[n]
+print(a.compress.max)
+SP
+"$SPELL_BIN" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n * log(n)) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+
+=== complexity-class-queries
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 200000)
+>> q where(1 <= q <= 200000)
+a = in[n]
+b = in[q]
+c = Compress(a)
+s = 0
+for x in b:
+    if c.has(x):
+        s += c.id(x) + c.lower_bound(x) + c.upper_bound(x)
+    s += c.val(0) + c[0] + c.len
+print(s, c.map(b).max, c.vals.len)
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n + q * log(n)) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+
+=== complexity-class-incremental
+# add / add_all で足した分だけ、あとの build と二分探索の大きさが増える
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 200000)
+>> q where(1 <= q <= 200000)
+a = in[n]
+c = Compress<int>()
+for x in a:
+    c.add(x)
+c.build()
+for i in q:
+    print(c.id(i))
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n + q * log(n)) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 1000)
+>> m where(1 <= m <= 1000)
+>> q where(1 <= q <= 200000)
+c = Compress<int>()
+for i in n:
+    a = in[m]
+    c.add_all(a)
+c.build()
+for i in q:
+    print(c.id(i))
+SP
+"$SPELL_BIN" --complexity b.sp > actual
+grep -F 'プログラム全体の最悪時間計算量' actual
+grep -F 'q * log(n * m)' actual
+! grep -F '未推定:' actual
+
+=== complexity-str-unmodeled
+# 比較が文字列の長さに依る要素は、sorted と同じく未推定にする
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 1000)
+a = in<str>[n]
+c = Compress(a)
+print(c.len, c[0].len)
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep -F '未推定: 呼び出し先 __init__' actual
+! grep -F '呼び出し先 len' actual
+! grep -F '呼び出し先 __getitem__' actual
+
