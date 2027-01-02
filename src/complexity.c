@@ -283,6 +283,10 @@ static const Bound* with_numeric(Analysis* a, const Bound* b, Quantity numeric) 
 #define COST_HEAP_LOG   20ULL   /* Heap 35ms @ n=2e5 -> ~20 * log2_bits(n) */
 #define COST_SEARCH_LOG 10ULL   /* Compress.id: 二分探索の 1 段あたり */
 #define COST_TREE_LOG   22ULL   /* SegTree 38ms @ n=2e5 -> ~22 * log2_bits(n) */
+#define COST_BEATS_BUILD 50ULL  /* SegTreeBeats の構築 4.7ms @ n=2e5 -> ~50 * n */
+#define COST_BEATS_LOG  120ULL  /* SegTreeBeats.add 1.1us @ n=2e5 -> ~120 * log2_bits(n) */
+#define COST_BEATS_QUERY 65ULL  /* SegTreeBeats.sum 0.56us @ n=2e5 -> ~65 * log2_bits(n) */
+#define COST_BEATS_LOG2   6ULL  /* add と混ぜた chmin 0.6us @ n=2e5 -> ~6 * log2_bits(n)^2 */
 #define COST_DICT_GET   60ULL   /* Dict lookup 5.4ms @ n=2e5 -> ~60 */
 #define COST_DICT_SET  200ULL   /* Dict insert 19ms @ n=2e5 -> ~200 */
 
@@ -562,7 +566,8 @@ static SizeKind size_kind(const Type* t) {
     if (class_has_lang(t->klass, "range")) return RANGE;
     Container container = container_kind(t->klass);
     if (container) return container == IN_HEAP ? HEAP : DICT;
-    if (class_has_lang(t->klass, "segtree") || class_has_lang(t->klass, "lazy_segtree")) return TREE;
+    if (class_has_lang(t->klass, "segtree") || class_has_lang(t->klass, "lazy_segtree")
+            || class_has_lang(t->klass, "segtree_beats")) return TREE;
     if (class_has_lang(t->klass, "dsu")) return DSU;
     if (class_has_lang(t->klass, "str")) return STRING;
     return SCALAR;
@@ -1055,7 +1060,9 @@ typedef enum {
     // 座標圧縮。a.compress、Compress(xs)、add_all、build、二分探索、map
     ARRAY_COMPRESS, COMPRESS_FROM, COMPRESS_EXTEND, COMPRESS_BUILD, COMPRESS_SEARCH, COMPRESS_MAP,
     // 連番の配列。iota(n)・iota(l, r) と r.to_array
-    IOTA, RANGE_TO_ARRAY
+    IOTA, RANGE_TO_ARRAY,
+    // SegTreeBeats。構築、O(log n) の更新と問い合わせ、償却 O(log^2 n) の chmin / chmax
+    BEATS_NEW, BEATS_UPDATE, BEATS_QUERY, BEATS_AMORTIZED
 } Operation;
 
 typedef struct {
@@ -1272,6 +1279,15 @@ static Operation operation(const Analysis* a, const Node* n) {
         // `t[i]` は get、`t[i] = x` は set と同じ（LazySegTree には無い）
         {"__getitem__", UNIT}, {"__setitem__", TREE_LOG},
     };
+    static const Rule beats[] = {
+        {"__init__", BEATS_NEW}, {"len", LENGTH},
+        {"all_sum", UNIT}, {"all_min", UNIT}, {"all_max", UNIT},
+        {"chmin", BEATS_AMORTIZED}, {"chmax", BEATS_AMORTIZED},
+        {"add", BEATS_UPDATE}, {"assign", BEATS_UPDATE},
+        {"set", BEATS_UPDATE}, {"__setitem__", BEATS_UPDATE},
+        {"sum", BEATS_QUERY}, {"min", BEATS_QUERY}, {"max", BEATS_QUERY},
+        {"get", BEATS_QUERY}, {"__getitem__", BEATS_QUERY},
+    };
     static const Rule dsu[] = {
         {"__init__", DSU_NEW}, {"find", DSU_LOG}, {"merge", DSU_LOG},
         {"same", DSU_LOG}, {"size", DSU_LOG},
@@ -1354,6 +1370,8 @@ static Operation operation(const Analysis* a, const Node* n) {
         return PRINTABLE_INF_ARRAY;
     }
     if (container_kind(f->klass) == IN_COMPRESS) return container_operation(f, IN_COMPRESS);
+    // 型引数が無いので、下の要素の大きさの判定より前に扱う
+    if (class_has_lang(f->klass, "segtree_beats")) return RULES(f, beats);
     if (!fixed_size_elements(f) && !class_has_lang(f->klass, "dsu")) return UNMODELED;
     if (class_has_lang(f->klass, "array")) return RULES(f, array);
     if (container_kind(f->klass)) return container_operation(f, container_kind(f->klass));
@@ -2843,6 +2861,24 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
         case TREE_LOG:
             work = tree_query(a, n, f, first);
             break;
+        case BEATS_NEW:
+            work = scale_numeric(a, require_size(a, n, size, "SegTreeBeats の要素数が不明"),
+                    COST_BEATS_BUILD);
+            if (ctor) result.bound = size;
+            break;
+        case BEATS_UPDATE: case BEATS_QUERY:
+            work = scale_numeric(a, require_size(a, n, logarithm(a, size),
+                    "SegTreeBeats の要素数が不明"),
+                    op == BEATS_UPDATE ? COST_BEATS_LOG : COST_BEATS_QUERY);
+            break;
+        case BEATS_AMORTIZED: {
+            const Bound* depth = require_size(a, n, logarithm(a, size), "SegTreeBeats の要素数が不明");
+            const Bound* squared = combine(a, PRODUCT, depth, depth);
+            work = scale_numeric(a, squared, COST_BEATS_LOG2);
+            conditional_cost(a, n, "SegTreeBeats", "償却", size ? squared : NULL,
+                    "構築からの操作列全体で均した値");
+            break;
+        }
         case DSU_NEW:
             work = scale_numeric(a, require_size(a, n, size, "DSU の要素数が不明"), COST_ARRAY_RW);
             if (ctor) result.bound = size;

@@ -14,10 +14,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 
 FORBIDDEN = [
-    re.compile(r'memcmp\([^)]*,\s*"(Dict|Set|Deque|Heap|Range|DSU|SegTree|LazySegTree)"\s*,'),
-    re.compile(r'class_named\([^)]*,\s*"(Dict|Set|Deque|Heap|Range|DSU|SegTree|LazySegTree|str|int|bool|array)"\s*\)'),
-    re.compile(r'name_is\([^)]*,\s*"(Dict|Set|Deque|Heap|Range|DSU|SegTree|LazySegTree)"\s*\)'),
-    re.compile(r'find_class\(\s*"(Dict|Set|Deque|Heap|Range|DSU|SegTree|LazySegTree)"\s*,'),
+    re.compile(r'memcmp\([^)]*,\s*"(Dict|Set|Deque|Heap|Range|DSU|SegTree|LazySegTree|SegTreeBeats)"\s*,'),
+    re.compile(r'class_named\([^)]*,\s*"(Dict|Set|Deque|Heap|Range|DSU|SegTree|LazySegTree|SegTreeBeats|str|int|bool|array)"\s*\)'),
+    re.compile(r'name_is\([^)]*,\s*"(Dict|Set|Deque|Heap|Range|DSU|SegTree|LazySegTree|SegTreeBeats)"\s*\)'),
+    re.compile(r'find_class\(\s*"(Dict|Set|Deque|Heap|Range|DSU|SegTree|LazySegTree|SegTreeBeats)"\s*,'),
 ]
 
 hits = []
