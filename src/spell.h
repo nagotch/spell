@@ -967,6 +967,11 @@ struct Node {
     // ことにならない（定義収集で対象を拾わない。拾うと
     // 未定義変数への複合代入が検査をすり抜けてしまう）
     bool from_opassign;
+    // 複合代入・++/-- が文の位置にあり、式の値が捨てられる印（desugar が付ける）
+    bool value_discarded;
+    // 複合代入の値が使われうる印。`__setitem__` は値を返さないため、
+    // 型検査は代入後の値を式の値にする形へ組み替える
+    bool opassign_value;
     // 配列の `x += y` を末尾への追記にする印（コード生成は __add__ を呼ばない）。
     // iadd_candidate は右辺が x を書き換えないこと（effect.c）、iadd_inplace は
     // x の古いブロックを指す別名が無いこと（drop.c）を確かめた印。iadd_free_old は

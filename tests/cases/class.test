@@ -1279,3 +1279,88 @@ def main():
 --- message
 引数`key`の要素は書き換えられません
 
+=== setitem-opassign-value
+# `__setitem__` への複合代入の値は代入後の値。`__setitem__` は値を返さないため
+# 0 や空の文字列になり、配列では不正なメモリアクセスになっていた
+--- run
+class Box<T>:
+    a: [T]
+    def __init__(self, a: [T]):
+        self.a = a
+    def __getitem__(ro self, i: int) -> T:
+        return self.a[i]
+    def __setitem__(self, i: int, x: T):
+        self.a[i] = x
+
+class Holder:
+    b: Box<int>
+    def __init__(self):
+        self.b = Box([1, 2])
+
+value class Row:
+    a: [int]
+    def __getitem__(ro self, i: int) -> int:
+        return self.a[i]
+    def __setitem__(self, i: int, x: int):
+        self.a[i] = x
+
+def one() -> int:
+    return 1
+
+def local() -> int:
+    b = Box([3])
+    b[0]++
+    return b[0]++
+
+def main():
+    b = Box([10, 20])
+    y = b[0]++
+    i = 1
+    z = (b[i] -= 5)
+    print(y, z, b[0], b[1], b[0] += 100, b[i]--)
+    s = Box(["a"])
+    t = (s[0] += "x")
+    t = (s[0] += "y")
+    print(t, t.len, s[0])
+    a = Box([[1]])
+    q = (a[0] += [2])
+    q[0] = 100
+    q <- 7
+    print(q, a[0])
+    print((a[0] += [3]), a[0])
+    h = Holder()
+    v = h.b[0]++
+    print(v, h.b[0])
+    r = Row([1, 2])
+    c = r
+    v = r[0]++
+    print(v, r[0], c[0])
+    rows = [Row([1]), Row([2])]
+    v = (rows[1][0] += 5)
+    print(v, rows[1][0])
+    print(local())
+    d = Dict<int, int>()
+    print(d[0] += one(), d[0])
+    total = 0
+    n = Box([0])
+    for k in 20000:
+        total += (n[0] += 1)
+        w = Box([[k]])
+        u = (w[0] += [k])
+        total += u.len
+        e = Box(["k"])
+        f = (e[0] += "z")
+        total += f.len
+    print(total)
+--- out
+11 15 11 15 111 14
+axy 3 axy
+100 2 7 1 2
+1 2 3 1 2 3
+2 2
+2 2 1
+7 7
+5
+1 1
+200090000
+

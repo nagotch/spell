@@ -1255,6 +1255,7 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
 }
 
 Type* check_node(Node* node);
+static void rewrite_opassign_setitem(Node* node, Class* klass, Node* base, Node* index, Type* it, Type* rhs, Node* value);
 static bool is_dict_class(Class* klass);
 static const char* dict_get_name(Type* dt);
 static Node* dict_proj_undo(Node* block);
@@ -1297,6 +1298,45 @@ static void collect_wanted(Node* n);
 // （定義はファイル後方）
 int tc_temp_slot();
 bool is_str_type(Type* t);
+
+// `__setitem__` への代入。複合代入の値が使われるときは、代入後の値を
+// 一時スロットに受けて式の値にする（`__setitem__` は値を返さない）。
+//   { base.__setitem__(index, { t = value; t }); t }
+// 評価順は書き戻しだけの形と同じ（受け手 → 添字 → 値）。t は作りたて
+// の演算結果なので、解放せずに受け手へ所有を渡す
+static void rewrite_opassign_setitem(Node* node, Class* klass, Node* base, Node* index, Type* it, Type* rhs, Node* value) {
+    if (!node->opassign_value) {
+        rewrite_to_setitem(node, klass, base, index, it, rhs, value);
+        return;
+    }
+    Token* tok = node->tok;
+    int off = tc_temp_slot();
+    Node* save = tc_slot_assign(off, value, rhs, tok);
+    save->no_bind_copy = true;
+    save->next = tc_slot_node(off, rhs, tok);
+    Node* arg = create_node(ND_BLOCK);
+    arg->tok = tok;
+    arg->type = rhs;
+    arg->body = save;
+    Node* setter = create_node(ND_MCALL);
+    setter->tok = tok;
+    rewrite_to_setitem(setter, klass, base, index, it, rhs, arg);
+    if (!setter->func) {
+        return;
+    }
+    setter->type = &ty_void;
+    setter->next = tc_slot_node(off, rhs, tok);
+    Node* next = node->next;
+    memset(node, 0, sizeof(Node));
+    node->kind = ND_BLOCK;
+    node->tok = tok;
+    node->type = rhs;
+    node->body = setter;
+    node->next = next;
+    node->owned_result_block = rhs->kind == TY_ARRAY || rhs->kind == TY_TUPLE
+        || is_str_type(rhs) || type_is_owned_class(rhs);
+    node->place_done = true;
+}
 
 // str への添字代入: prelude の `__setitem__` は
 // self._chars をその場で書き換えるため、受け手が共有インスタンス
@@ -3198,9 +3238,7 @@ static Node* dict_proj_undo(Node* block) {
 // 「読み→右辺→書き」の観測順とずれる可能性があるため、呼び出し・
 // 代入・append・矢印・連鎖比較・入力を含む右辺と、対象 Dict の根の
 // 変数を参照する右辺は従来形に落とす（迷ったら従来形）
-// 式の値は新しい値になる。従来形の値は __setitem__（戻り値なし）の
-// 残り値で、配列・変数への複合代入（新しい値）とは揃っていなかった
-// ため、高速経路では言語の他の複合代入に合わせる
+// 式の値は新しい値になる（従来形は rewrite_opassign_setitem が揃える）
 
 // 式の根の変数（添え字・フィールドを辿った先）。変数でなければ NULL
 static Node* dict_opassign_root(Node* e) {
@@ -4067,6 +4105,7 @@ static Type* check_lowered_assign(Node* node) {
     store->tok = node->tok;
     store->anno = node->anno;
     store->input_minus = node->input_minus;
+    store->opassign_value = node->opassign_value;
     store->left_child = target;
     if (opassign) {
         Node* operand = place_hoist(&lw, rhs->right_child, NULL, true);
@@ -4342,7 +4381,7 @@ static Type* check_assign(Node* node) {
         Node* idx = malloc(sizeof(Node));
         memcpy(idx, lhs->args, sizeof(Node));
         idx->next = NULL;
-        rewrite_to_setitem(node, lhs->klass, lhs->left_child, idx, lhs->args->type, rhs, node->right_child);
+        rewrite_opassign_setitem(node, lhs->klass, lhs->left_child, idx, lhs->args->type, rhs, node->right_child);
         return rhs;
     }
     if (lhs->kind == ND_LVAR) {
@@ -4401,7 +4440,7 @@ static Type* check_assign(Node* node) {
                 // 従来の書き換えのままで観測可能な差は無い
                 rewrite_str_setitem(node, class_of(bt), lhs->left_child, lhs->right_child, it, rhs, node->right_child, bt);
             } else {
-                rewrite_to_setitem(node, class_of(bt), lhs->left_child, lhs->right_child, it, rhs, node->right_child);
+                rewrite_opassign_setitem(node, class_of(bt), lhs->left_child, lhs->right_child, it, rhs, node->right_child);
             }
         } else {
             // 格納対象としての検査では read-through を融合しない
