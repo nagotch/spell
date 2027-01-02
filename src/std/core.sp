@@ -327,6 +327,47 @@ class str {
         return n if negative else -n;
     }
 
+    # to_int と違い、全体が数でなければ実行時エラー。負の側で積み上げるので
+    # INT_MIN も読める。int に収まらない値は、submit モードでも巻き戻さずに止める
+    #[doc("b 進法（2 以上 36 以下）の文字列を整数にする。英字は大文字でも小文字でもよく、先頭の - と + を 1 つ受け付ける。空文字列、進数外の文字、int に収まらない値、範囲外の b は実行時エラー。")]
+    def from_base(ro self, b: int) -> int {
+        if b < 2 || b > 36 { __radix_error("エラー: from_base の進数は 2 以上 36 以下でなければなりません\n"); }
+        nlen = self._chars.len;
+        i = 0;
+        negative = false;
+        if nlen > 0 {
+            c = self._chars[0];
+            if c == 45 {
+                negative = true;
+                i = 1;
+            } elif c == 43 {
+                i = 1;
+            }
+        }
+        if i == nlen { __radix_error("エラー: from_base の文字列に数字がありません\n"); }
+        # n は 0 以下。最小値と進数の商より下がると、次の桁で必ず溢れる
+        low = -9223372036854775807 - 1;
+        edge = low / b + (1 if low % b != 0 else 0);
+        n = 0;
+        while i < nlen {
+            c = self._chars[i];
+            d = 36;
+            if 48 <= c <= 57 {
+                d = c - 48;
+            } elif 97 <= c <= 122 {
+                d = c - 87;
+            } elif 65 <= c <= 90 {
+                d = c - 55;
+            }
+            if d >= b { __radix_error("エラー: from_base の文字列に進数外の文字があります\n"); }
+            if n < edge || n * b < low + d { __radix_error("エラー: from_base の値が int の範囲を超えています\n"); }
+            n = n * b - d;
+            i += 1;
+        }
+        if !negative && n == low { __radix_error("エラー: from_base の値が int の範囲を超えています\n"); }
+        return n if negative else -n;
+    }
+
     # old の重ならない出現を、左から全部 new に置き換えた新しい
     # 文字列。old が空文字列の場合は Python と同じく、各文字の間と
     # 両端に new を挟む
@@ -611,6 +652,73 @@ class int {
     def __iter__(self) -> RangeIter {
         return RangeIter(0, self, 1, 0);
     }
+
+    # ---- 進数変換 ----
+
+    #[doc("非負の整数を b 進法の桁の配列（上位の桁が先頭）にする。0 は [0]。b が 2 未満、または負の整数なら実行時エラー。")]
+    def digits(ro self, b: int) -> [int] {
+        return self.digits(b, 1);
+    }
+
+    # 桁数は掛け算だけで数える。p <= lim の間は p * b <= self なので溢れない
+    #[doc("digits(b) の結果を、長さが len になるまで先頭を 0 で埋める。桁数が len より多いときは切り捨てずに全桁を返す。")]
+    #[unchecked]
+    def digits(ro self, b: int, len: int) -> [int] {
+        if b < 2 { __radix_error("エラー: digits の進数は 2 以上でなければなりません\n"); }
+        if self < 0 { __radix_error("エラー: digits は負の整数には使えません\n"); }
+        lim = self / b;
+        p = 1;
+        n = 1;
+        while p <= lim {
+            p *= b;
+            n += 1;
+        }
+        if n < len { n = len; }
+        r: [int] = [0; n];
+        v = self;
+        i = n - 1;
+        while v > 0 {
+            r[i] = v % b;
+            v /= b;
+            i -= 1;
+        }
+        return r;
+    }
+
+    # 負の数は符号を反転せずに下の桁から取り出すので、INT_MIN も扱える
+    #[doc("b 進法（2 以上 36 以下、10 以上の桁は小文字の a-z）の文字列にする。負の数は先頭に - が付く。範囲外の b は実行時エラー。")]
+    def to_base(ro self, b: int) -> str {
+        if b < 2 || b > 36 { __radix_error("エラー: to_base の進数は 2 以上 36 以下でなければなりません\n"); }
+        if self == 0 { return "0"; }
+        n = self;
+        neg = 1 if n < 0 else 0;
+        digits: [char] = [0; 64];
+        i = 0;
+        while n != 0 {
+            d = n % b;
+            q = n / b;
+            if n < 0 && d != 0 {
+                d = b - d;
+                q += 1;
+            }
+            digits[i] = 48 + d if d < 10 else 87 + d;
+            n = q;
+            i += 1;
+        }
+        r: [char] = [0; i + neg];
+        j = 0;
+        if neg == 1 {
+            r[0] = 45;
+            j = 1;
+        }
+        while i > 0 {
+            i -= 1;
+            r[j] = digits[i];
+            j += 1;
+        }
+        return str(r);
+    }
+
     def __str__(ro self) -> str {
         if self == 0 {
             return "0";
@@ -1055,6 +1163,15 @@ class array<T> {
             if r < self[i] { r = self[i]; }
             i += 1;
         }
+        return r;
+    }
+
+    # 桁の範囲は調べず、ホーナー法で評価する（[int] 向け）
+    #[doc("上位の桁が先頭の [int] を b 進法の整数にする。空配列は 0。各要素の範囲は調べない。b が 2 未満なら実行時エラー。")]
+    def from_digits(ro self, b: int) -> int {
+        if b < 2 { __radix_error("エラー: from_digits の進数は 2 以上でなければなりません\n"); }
+        r = 0;
+        for d in self { r = r * b + d; }
         return r;
     }
 
@@ -1889,6 +2006,13 @@ def __empty_array_pop() -> int {
 # stderr に出して終了する（__empty_array_pop と同じく eprint を経由しない）
 def __range_step_error() -> int {
     __spell_stderr_chars("エラー: Range.step の幅は正の整数でなければなりません\n"._chars);
+    exit(1);
+    return 0;
+}
+
+# 進数変換の実行時エラー。他の実行時エラーと同じく、stderr に出して終了する
+def __radix_error(msg: str) -> int {
+    __spell_stderr_chars(msg._chars);
     exit(1);
     return 0;
 }
