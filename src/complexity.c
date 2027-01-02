@@ -281,6 +281,7 @@ static const Bound* with_numeric(Analysis* a, const Bound* b, Quantity numeric) 
 #define COST_SORT_NLOGN 10ULL   /* sort 16ms @ n=2e5 -> ~10 * n * log2_bits(n) */
 #define COST_RADIX_SORT 30ULL   /* [int] sort 14ms @ n=1e6 (64-bit random) -> ~30 * n */
 #define COST_HEAP_LOG   20ULL   /* Heap 35ms @ n=2e5 -> ~20 * log2_bits(n) */
+#define COST_SEARCH_LOG 10ULL   /* Compress.id: 二分探索の 1 段あたり */
 #define COST_TREE_LOG   22ULL   /* SegTree 38ms @ n=2e5 -> ~22 * log2_bits(n) */
 #define COST_DICT_GET   60ULL   /* Dict lookup 5.4ms @ n=2e5 -> ~60 */
 #define COST_DICT_SET  200ULL   /* Dict insert 19ms @ n=2e5 -> ~200 */
@@ -481,14 +482,15 @@ static bool named(const char* name, int len, const char* expected) {
     return name && len == (int)strlen(expected) && !memcmp(name, expected, len);
 }
 
-// 既定の LLVM バックエンドで基数ソートになる [int] の sort / sorted か
+// 既定の LLVM バックエンドで基数ソートになる [int] の sort / sorted / compress か
 static bool radix_sorted(const Function* f) {
     if (ctx_current()->asm_backend || !f || !f->klass || !f->klass->type
             || f->klass->type->kind != TY_ARRAY || !f->klass->type->elem
             || f->klass->type->elem->kind != TY_INT) {
         return false;
     }
-    return named(f->name, f->len, "sort") || named(f->name, f->len, "sorted");
+    return named(f->name, f->len, "sort") || named(f->name, f->len, "sorted")
+        || named(f->name, f->len, "compress");
 }
 
 static bool class_named(const Class* c, const char* name) {
@@ -535,7 +537,8 @@ static bool str_array(const Type* t) {
 
 // 要素数を追う組み込みの容器
 typedef enum {
-    NOT_CONTAINER, IN_HEAP, IN_DEQUE, IN_SET, IN_DICT, IN_ORDERED_SET, IN_ORDERED_MAP
+    NOT_CONTAINER, IN_HEAP, IN_DEQUE, IN_SET, IN_DICT, IN_ORDERED_SET, IN_ORDERED_MAP,
+    IN_COMPRESS
 } Container;
 
 static Container container_kind(const Class* c) {
@@ -548,6 +551,7 @@ static Container container_kind(const Class* c) {
     if (class_has_lang(c, "dict")) return IN_DICT;
     if (class_named(c, "OrderedSet")) return IN_ORDERED_SET;
     if (class_has_lang(c, "ordered_map")) return IN_ORDERED_MAP;
+    if (class_has_lang(c, "compress")) return IN_COMPRESS;
     return NOT_CONTAINER;
 }
 
@@ -1047,7 +1051,9 @@ typedef enum {
     DICT_ENTRY, C_INSERT, C_REMOVE, C_QUERY, C_RANK, C_COPY, C_SCAN, C_FROM, C_SETOP,
     // 数値の組み込み型
     M_UNIT, M_GCD, M_POW, M_INV, M_BOOLS, M_BITS, M_DECIMAL, READ_ARRAY2, READ_FLOAT,
-    STR_COUNT, STR_REPLACE, PRINTABLE_INF_ARRAY
+    STR_COUNT, STR_REPLACE, PRINTABLE_INF_ARRAY,
+    // 座標圧縮。a.compress、Compress(xs)、add_all、build、二分探索、map
+    ARRAY_COMPRESS, COMPRESS_FROM, COMPRESS_EXTEND, COMPRESS_BUILD, COMPRESS_SEARCH, COMPRESS_MAP
 } Operation;
 
 typedef struct {
@@ -1121,6 +1127,21 @@ static Operation container_operation(const Function* f, Container kind) {
         {"__setitem__", DICT_INSERT}, {"remove", C_REMOVE}, {"erase", C_REMOVE},
         {"min_key", UNIT}, {"max_key", UNIT},
     };
+    static const Rule compress[] = {
+        {"add", C_INSERT}, {"add_all", COMPRESS_EXTEND}, {"build", COMPRESS_BUILD},
+        {"vals", C_COPY}, {"id", COMPRESS_SEARCH}, {"lower_bound", COMPRESS_SEARCH},
+        {"upper_bound", COMPRESS_SEARCH}, {"has", COMPRESS_SEARCH}, {"map", COMPRESS_MAP},
+    };
+    if (kind == IN_COMPRESS) {
+        // 個数と番号から値を引く操作は、要素の型に依らない
+        if (named(f->name, f->len, "len")) return LENGTH;
+        if (named(f->name, f->len, "val") || named(f->name, f->len, "__getitem__")) return UNIT;
+        if (named(f->name, f->len, "__init__") && f->nparams == 1) return EMPTY;
+        // 比較が O(1) でない要素は、配列の sorted と同じく数えない
+        if (!fixed_size_elements(f)) return UNMODELED;
+        if (named(f->name, f->len, "__init__")) return COMPRESS_FROM;
+        return RULES(f, compress);
+    }
     // `Set(a)` と `OrderedSet(a)` は要素を 1 つずつ追加する
     if ((kind == IN_SET || kind == IN_ORDERED_SET) && named(f->name, f->len, "__init__")) {
         return f->nparams == 1 ? EMPTY : C_FROM;
@@ -1132,7 +1153,7 @@ static Operation container_operation(const Function* f, Container kind) {
         case IN_DICT: return RULES(f, dict);
         case IN_ORDERED_SET: return RULES(f, ordered_set);
         case IN_ORDERED_MAP: return RULES(f, ordered_map);
-        case NOT_CONTAINER: break;
+        case IN_COMPRESS: case NOT_CONTAINER: break;
     }
     return UNMODELED;
 }
@@ -1240,6 +1261,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"sum", LINEAR}, {"min", LINEAR}, {"max", LINEAR},
         {"count", LINEAR}, {"__contains__", LINEAR}, {"sort", SORT}, {"sorted", SORT_COPY},
         {"__sort_range", SORT}, {"sort_with", SORT_CALLBACK}, {"sorted_with", SORT_CALLBACK},
+        {"compress", ARRAY_COMPRESS},
     };
     static const Rule tree[] = {
         {"__init__", TREE_NEW}, {"len", LENGTH}, {"all_prod", UNIT},
@@ -1326,6 +1348,7 @@ static Operation operation(const Analysis* a, const Node* n) {
             && f->klass->targs[0]->kind == TY_INF && named(f->name, f->len, "__str__")) {
         return PRINTABLE_INF_ARRAY;
     }
+    if (container_kind(f->klass) == IN_COMPRESS) return container_operation(f, IN_COMPRESS);
     if (!fixed_size_elements(f) && !class_has_lang(f->klass, "dsu")) return UNMODELED;
     if (class_has_lang(f->klass, "array")) return RULES(f, array);
     if (container_kind(f->klass)) return container_operation(f, container_kind(f->klass));
@@ -1348,7 +1371,8 @@ static bool is_call(const Node* n) {
  * for Heap pop and DSU operations are upper bounds and cannot increase. */
 // 受け手の要素数を増やし得る演算。反映は mutate が受け手の組にだけ行う
 static bool inserts(Operation op) {
-    return op == HEAP_PUSH || op == DICT_INSERT || op == DICT_ENTRY || op == C_INSERT;
+    return op == HEAP_PUSH || op == DICT_INSERT || op == DICT_ENTRY || op == C_INSERT
+        || op == COMPRESS_EXTEND;
 }
 
 // 欠けたキーの値を factory で作る演算
@@ -1768,7 +1792,10 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
             }
         } else if (is_call(n)) {
             Operation op = operation(a, n);
-            if (inserts(op)) mutate(a, place_path(n->left_child), false, NULL, &one);
+            if (inserts(op)) {
+                mutate(a, place_path(n->left_child), false, NULL,
+                        op == COMPRESS_EXTEND ? NULL : &one);
+            }
             const Node* seen = op == UNMODELED ? dfs_written(a, n) : NULL;
             if (seen) forget_elements(a, SCALAR, seen);
             unsigned call_changes = node_effects(a, n);
@@ -1925,6 +1952,20 @@ static const Bound* copy_cost(Analysis* a, const Node* n, const Type* type, Size
     const Bound* b = require_size(a, n, total, "コピーする値のディープコピー量が不明");
     if (total) note(a, n, format(a, "%s O(%s)", detail, b == &zero ? "1" : b->text));
     return total ? scale_numeric(a, b, COST_ARRAY_RW) : b;
+}
+
+// 長さ size の整列の費用。radix は [int] の基数ソート
+static const Bound* sort_work(Analysis* a, const Node* n, const Bound* size, bool radix) {
+    const char* reason = "ソートする配列の長さが不明";
+    if (radix) return scale_numeric(a, require_size(a, n, size, reason), COST_RADIX_SORT);
+    const Bound* work = require_size(a, n, combine(a, PRODUCT, size, logarithm(a, size)), reason);
+    return scale_numeric(a, work, COST_SORT_NLOGN);
+}
+
+// Compress<int> の整列は、既定の LLVM バックエンドでは基数ソート
+static bool int_compress(const Function* f) {
+    return !ctx_current()->asm_backend && f->klass->targ_count == 1
+        && f->klass->targs[0]->kind == TY_INT;
 }
 
 static Size range_size(Analysis* a, Size lo, Size hi, Size inclusive) {
@@ -2611,6 +2652,9 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             } else if (kind == IN_ORDERED_MAP) {
                 work = scale_numeric(a, require_size(a, n, logarithm(a, size),
                         "OrderedMap の要素数が不明"), COST_TREE_LOG);
+            } else if (kind == IN_COMPRESS) {
+                work = unit_cost(a, COST_ARRAY_RW);
+                conditional_cost(a, n, "Compress への追加", "償却", &one, "空からの操作列");
             } else if (kind == IN_DEQUE) {
                 work = unit_cost(a, COST_ARRAY_RW);
                 if (op == C_INSERT) {
@@ -2624,7 +2668,8 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             }
             if (op == C_INSERT) {
                 a->array_bytes = quantity(SUM, a->array_bytes,
-                    (Quantity){kind == IN_DEQUE ? 16 : kind == IN_ORDERED_SET ? 24 : 64});
+                    (Quantity){kind == IN_DEQUE || kind == IN_COMPRESS ? 16
+                        : kind == IN_ORDERED_SET ? 24 : 64});
             }
             break;
         }
@@ -2664,6 +2709,50 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             result.bound = named(f->name, f->len, "union") ? both
                 : named(f->name, f->len, "diff") ? size : shorter(size, other);
             a->array_bytes.partial = true;
+            break;
+        }
+        case ARRAY_COMPRESS: {
+            work = sort_work(a, n, size, radix_sorted(call_target(a, n)));
+            work = combine(a, SUM, work, scale_numeric(a, work ? size : NULL, COST_ARRAY_RW));
+            result.bound = size;
+            result.nonneg = true;
+            // 順位は長さより小さい
+            result.element = save_size(a, (Size){.bound = size, .nonneg = true});
+            allocate_array(a, n->type, result); // 値の順に並べた添字
+            break;
+        }
+        case COMPRESS_FROM: {
+            Size from = args[0];
+            work = sort_work(a, n, from.bound, int_compress(f));
+            work = combine(a, SUM, work, copy_cost(a, n, n->args->type, from, "Compress 内の配列コピー"));
+            result.bound = from.bound;
+            break;
+        }
+        case COMPRESS_EXTEND: {
+            const Bound* added = args[0].bound;
+            work = scale_numeric(a, require_size(a, n, added, "追加する配列の長さが不明"), COST_ARRAY_RW);
+            if (added) {
+                a->array_bytes = quantity(SUM, a->array_bytes,
+                    quantity(PRODUCT, added->numeric, (Quantity){16}));
+            } else a->array_bytes.partial = true;
+            break;
+        }
+        case COMPRESS_BUILD:
+            work = sort_work(a, n, size, int_compress(f));
+            break;
+        case COMPRESS_SEARCH:
+            work = scale_numeric(a, require_size(a, n, logarithm(a, size),
+                    "Compress の要素数が不明"), COST_SEARCH_LOG);
+            if (!named(f->name, f->len, "has")) result = (Size){.bound = size, .nonneg = true};
+            break;
+        case COMPRESS_MAP: {
+            const Bound* count = args[0].bound;
+            const Bound* total = combine(a, PRODUCT, count, logarithm(a, size));
+            work = scale_numeric(a, require_size(a, n, total,
+                    "Compress.map の配列の長さか要素数が不明"), COST_SEARCH_LOG);
+            result.bound = count;
+            result.nonneg = true;
+            result.element = save_size(a, (Size){.bound = size, .nonneg = true});
             break;
         }
         case M_UNIT:
@@ -2774,7 +2863,10 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     }
     if (effects) invalidate(a, effects, effects == AGGREGATES,
             effects == AGGREGATES && a->address_taken);
-    if (inserts(op)) mutate(a, place_path(n->left_child), true, NULL, &one);
+    if (inserts(op)) {
+        mutate(a, place_path(n->left_child), true, NULL,
+                op == COMPRESS_EXTEND ? args[0].bound : &one);
+    }
     if ((op == EMPTY || op == DSU_NEW || op == RANGE_NEW || op == STRING_NEW) && method) {
         invalidate(a, AGGREGATES, false, false);
     }
@@ -2785,7 +2877,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     if (op == STRING_NEW) allocate_strs(a, &one, result.bound, 1);
     if (result.kind == HEAP ||
             result.kind == TREE || result.kind == DSU || op == HEAP_PUSH ||
-            (result.kind == DICT && op != EMPTY) ||
+            (result.kind == DICT && op != EMPTY && op != COMPRESS_FROM) ||
             (calls_factory(op) && !node_has_pure_dict_lookup(a, n))) a->array_bytes.partial = true;
     return (Estimate){combine(a, SUM, cost, work), result};
 }
@@ -3339,12 +3431,22 @@ static void record_extension(Analysis* a, const Node* n) {
 static void record_growth(Analysis* a, const Node* n) {
     if (!a->growth) return;
     if (is_call(n)) {
-        if (!inserts(operation(a, n))) return;
+        Operation op = operation(a, n);
+        if (!inserts(op)) return;
         Path receiver = place_path(n->left_child);
         if (!receiver.root || receiver.depth) return;
         const Node* key = canonical(a, receiver.root);
+        const Bound* count = &one;
+        if (op == COMPRESS_EXTEND) {
+            Analysis probe = *a; // size the operand again without reporting it twice
+            probe.growth = NULL;
+            probe.notes = NULL;
+            probe.note_tail = &probe.notes;
+            count = estimate(&probe, n->args).size.bound;
+            a->allocations = probe.allocations;
+        }
         for (Growth* g = a->growth; g; g = g->next) {
-            if (same_slot(&g->key, key)) g->count = combine(a, SUM, g->count, &one);
+            if (same_slot(&g->key, key)) g->count = combine(a, SUM, g->count, count);
         }
         return;
     }

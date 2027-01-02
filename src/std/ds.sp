@@ -448,3 +448,139 @@ class DSU {
         return res;
     }
 }
+
+# 座標圧縮の対応表。登録した異なる値を昇順の配列で持ち、値→番号は二分探索、
+# 番号→値は添字で引く。要素型に `__lt__` と `__eq__` が必要。
+# `add` / `add_all` で値を足したあとは `build()` まで問い合わせできない
+# （古い表を黙って引かないよう、実行時エラーにする）
+#[lang("compress")]
+value class Compress<T> {
+    private _vals: [T];
+    private _dirty: bool;
+
+    def __init__(self) {
+        self._vals = [];
+        self._dirty = false;
+    }
+
+    def __init__(self, ro xs: [T]) {
+        self._vals = xs;
+        self._dirty = true;
+        self.build();
+    }
+
+    #[doc("値 x を登録する。問い合わせの前に build() が必要。")]
+    def add(self, x: T) {
+        self._vals.append(x);
+        self._dirty = true;
+    }
+
+    #[doc("配列 xs の値をすべて登録する。問い合わせの前に build() が必要。")]
+    def add_all(self, ro xs: [T]) {
+        for i in xs.len { self._vals.append(xs[i]); }
+        self._dirty = true;
+    }
+
+    #[doc("登録した値を昇順に並べて重複を除き、問い合わせできる状態にする。")]
+    def build(self) {
+        if !self._dirty { return; }
+        self._vals.sort();
+        self._vals.__unique_sorted();
+        self._dirty = false;
+    }
+
+    def __check_built(ro self) {
+        if self._dirty { __compress_not_built(); }
+    }
+
+    #[property]
+    #[doc("異なる値の個数を返す。")]
+    def len(ro self) -> int {
+        self.__check_built();
+        return self._vals.len;
+    }
+
+    #[property]
+    #[doc("異なる値を昇順に並べた配列のコピーを返す。")]
+    def vals(ro self) -> [T] {
+        self.__check_built();
+        return self._vals;
+    }
+
+    # 表示と比較は、昇順の値の並びで行う
+    def __str__(ro self) -> str {
+        self.__check_built();
+        return self._vals.__str__();
+    }
+
+    #[doc("番号 i の値を返す。")]
+    def val(ro self, i: int) -> T {
+        self.__check_built();
+        return self._vals[i];
+    }
+
+    def __getitem__(ro self, i: int) -> T {
+        self.__check_built();
+        return self._vals[i];
+    }
+
+    # 二分探索の添え字は常に 0..len なので、提出モードでは検査しない
+    #[unchecked]
+    #[doc("x 以上の最初の値の番号を返す。無ければ len。登録した値なら、その値の番号。")]
+    def lower_bound(ro self, x: T) -> int {
+        self.__check_built();
+        lo = 0;
+        hi = self._vals.len;
+        while lo < hi {
+            mid = (lo + hi) >> 1;
+            if self._vals[mid] < x {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    #[unchecked]
+    #[doc("x より大きい最初の値の番号を返す。無ければ len。")]
+    def upper_bound(ro self, x: T) -> int {
+        self.__check_built();
+        lo = 0;
+        hi = self._vals.len;
+        while lo < hi {
+            mid = (lo + hi) >> 1;
+            if x < self._vals[mid] {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        return lo;
+    }
+
+    #[doc("値 x の番号を返す（lower_bound と同じ）。")]
+    def id(ro self, x: T) -> int {
+        return self.lower_bound(x);
+    }
+
+    #[doc("値 x が登録されているかを返す。")]
+    def has(ro self, x: T) -> bool {
+        i = self.lower_bound(x);
+        return i < self._vals.len && self._vals[i] == x;
+    }
+
+    #[unchecked]
+    #[doc("xs の各値を id に置き換えた新しい配列を返す。")]
+    def map(ro self, ro xs: [T]) -> [int] {
+        r = [0; xs.len];
+        for i in xs.len { r[i] = self.lower_bound(xs[i]); }
+        return r;
+    }
+}
+
+def __compress_not_built() -> int {
+    __spell_stderr_chars("エラー: Compress に値を追加したあとは build() が必要です\n"._chars);
+    exit(1);
+    return 0;
+}

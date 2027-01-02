@@ -964,6 +964,29 @@ class array<T> {
         return result;
     }
 
+    # 各要素を、配列内の異なる値を昇順に並べたときの順位へ置き換える
+    # （座標圧縮）。値の順に添字を一度だけ並べ、隣と値が変わるたびに順位を
+    # 進める。[int] は基数ソートになるので O(n)。二分探索も Dict も使わない。
+    # 要素型に `__lt__` と `__eq__` が必要
+    #[property]
+    #[unchecked]
+    #[doc("各要素を、異なる値を昇順に並べたときの 0 始まりの順位に置き換えた新しい配列を返す（座標圧縮）。")]
+    def compress(ro self) -> [int] {
+        n = self.len;
+        if n == 0 { return []; }
+        order = __array_key_order(self);
+        r: [int] = [0; n];
+        rank = 0;
+        prev = order[0];
+        for k in 1..n {
+            i = order[k];
+            if self[prev] != self[i] { rank += 1; }
+            r[i] = rank;
+            prev = i;
+        }
+        return r;
+    }
+
     # 元の配列を変更せず、先頭からの累積和を返す。
     #[property]
     #[doc("先頭から + で累積した新しい配列を返す。")]

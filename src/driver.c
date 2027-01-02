@@ -187,7 +187,7 @@ static bool should_lazy_load_std(const char* module) {
     }
     if (!strcmp(module, "std.ds")) {
         static const char* const syms[] = {
-            "SegTree", "LazySegTree", "Act", "DSU", NULL
+            "SegTree", "LazySegTree", "Act", "DSU", "Compress", NULL
         };
         for (int i = 0; syms[i]; i++) {
             if (hint_contains_word(user_source_hint, syms[i])) return true;
