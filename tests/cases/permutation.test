@@ -1,0 +1,252 @@
+# 順列の全列挙 `next_perm` / `prev_perm` / `perms(n)` / `a.perms`
+
+=== perm-next-prev
+# rule: R-NEXT-PERM
+--- run
+def main():
+    a = [1, 2, 3]
+    @:
+        print(a)
+        if not a.next_perm(): break
+    # 最後の順列の次は false を返して昇順へ戻る
+    print(a)
+    print(a.prev_perm(), a)
+    while a.prev_perm():
+        print(a)
+    print(a)
+    e: [int] = []
+    b = [5]
+    print(e.next_perm(), e.prev_perm(), b.next_perm(), b.prev_perm(), e.len, b)
+    # 重複があっても異なる順列を 1 回ずつ
+    d = [1, 1, 2]
+    @:
+        print(d)
+        if not d.next_perm(): break
+    print(d.prev_perm(), d)
+--- out
+1 2 3
+1 3 2
+2 1 3
+2 3 1
+3 1 2
+3 2 1
+1 2 3
+false 3 2 1
+3 1 2
+2 3 1
+2 1 3
+1 3 2
+1 2 3
+3 2 1
+false false false false 0 5
+1 1 2
+1 2 1
+2 1 1
+false 2 1 1
+
+=== perm-exhaustive
+# 長さ 6 以下の値 0..2 の列を全て試し、列挙を総当たりと照合する
+--- run
+def brute(a: [int]) -> [[int]]:
+    if a.len == 0:
+        e: [int] = []
+        return [e]
+    found = OrderedSet<[int]>()
+    for i in a.len:
+        rest = a[0:i] + a[i + 1:a.len]
+        for t in brute(rest):
+            found.add([a[i]] + t)
+    return [t for t in found]
+
+def main():
+    checked = 0
+    for n in 0..=6:
+        for code in 3 ** n:
+            a = [0] * n
+            c = code
+            for i in n:
+                a[i] = c % 3
+                c /= 3
+            a.sort()
+            if code % 7 != 0 and n > 3: continue
+            want = brute(a)
+            got: [[int]] = []
+            for p in a.perms:
+                got <- p
+            if got != want:
+                print("perms", a)
+                return
+            b = a
+            walk = [b]
+            while b.next_perm():
+                walk <- b
+            if walk != want or b != a:
+                print("next", a)
+                return
+            b = want[-1]
+            back = [b]
+            while b.prev_perm():
+                back <- b
+            if back != want.rev or b != want[-1]:
+                print("prev", a)
+                return
+            checked += 1
+    print("ok", checked)
+--- out
+ok 192
+
+=== perm-iter
+# rule: R-PERMS
+--- run
+def main():
+    for p in perms(3):
+        print(p)
+    for p in perms(0):
+        print("zero", p.len)
+    for p in perms(-1):
+        print("never")
+    for p in perms(1):
+        print(p)
+    a = [3, 1, 2]
+    p@a.perms: print(p)
+    print(a)
+    for p in [1, 1, 0].perms:
+        print(p)
+    e: [int] = []
+    for p in e.perms:
+        print("empty", p.len)
+    for s in ["b", "a", "b"].perms:
+        print("".join(s))
+    for a, b, c in [2.5, 1.5, 0.5].perms:
+        print(a, b, c)
+        break
+    for t in [(2, "x"), (1, "y")].perms:
+        print(t[0][1], t[1][1])
+    # 反復対象は値なので、同じものを何度でも辿れる
+    ps = perms(2)
+    for p in ps: print(p)
+    for p in ps: print(p)
+    print([p[0] * 10 + p[1] for p in perms(2)])
+    for i, p in perms(3).enum:
+        if i == 4: print(i, p)
+    for p in perms(3):
+        if p[0] == 1: break
+    else:
+        print("never")
+    for p in perms(3):
+        if p[0] == 9: break
+    else:
+        print("else")
+--- out
+0 1 2
+0 2 1
+1 0 2
+1 2 0
+2 0 1
+2 1 0
+zero 0
+0
+1 2 3
+1 3 2
+2 1 3
+2 3 1
+3 1 2
+3 2 1
+3 1 2
+0 1 1
+1 0 1
+1 1 0
+empty 0
+abb
+bab
+bba
+0.5 1.5 2.5
+y x
+x y
+0 1
+1 0
+0 1
+1 0
+1 10
+4 2 0 1
+else
+
+=== perm-value-semantics
+# ループ内の書き換えや保存は、次の周回と保存した値に影響しない
+--- run
+def first(n: int) -> [int]:
+    for i, p in perms(n).enum:
+        if i == 1: return p
+    return []
+
+def main():
+    kept: [[int]] = []
+    for p in perms(3):
+        kept <- p
+        p[0] = 99
+        p.append(7)
+        p.sort()
+        p.next_perm()
+    print(kept)
+    x = first(3)
+    x.append(3)
+    print(x)
+    a = [1, 2]
+    for p in a.perms:
+        a[0] += 10
+        print(p, a)
+--- out
+0 1 2
+0 2 1
+1 0 2
+1 2 0
+2 0 1
+2 1 0
+0 2 1 3
+1 2 11 2
+2 1 21 2
+
+=== perm-memory
+# 反復で順列を確保し続けない
+--- run
+def main():
+    s = 0
+    for p in perms(9):
+        s += p[0]
+    rows = [[i] * 10000 for i in 6]
+    for p in rows.perms:
+        s += p[0][0]
+    for a, b, c, d, e, f in rows.perms:
+        s += f[0]
+    for i, p in rows.perms.enum:
+        s += p[1][0]
+    s += [p[2][0] for p in rows.perms].sum
+    print(s)
+--- ulimit-v 131072
+--- out
+1458720
+
+=== perm-ro-param
+--- error
+def f(a: [int]):
+    a.next_perm()
+f([1, 2])
+--- message
+引数`a`の要素は書き換えられません
+
+=== perm-global-without-rw
+--- error
+g = [1, 2]
+def f():
+    g.prev_perm()
+f()
+--- message
+外の変数`g`は書き換えられません
+
+=== perm-loop-var-assign
+--- error
+for p in perms(3):
+    p = [1]
+--- message
+`Permutations<int>`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません
+

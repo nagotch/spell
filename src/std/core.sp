@@ -1094,6 +1094,61 @@ class array<T> {
         return r;
     }
 
+    # 辞書順で次の順列へ、その場で書き換える。末尾の降順の区間の直前 i を探し、
+    # i と「区間内で i を超える最後の要素」を交換してから区間を反転する。
+    # 区間が全体なら反転だけで最初の順列に戻る。j の下限を i + 1 で止めるのは、
+    # __lt__ の結果が呼び出しごとに変わっても範囲外を読まないため
+    #[doc("辞書順で次の順列にその場で書き換えて true を返す。最後の順列（降順）なら昇順に戻して false を返す。重複する要素があっても、異なる順列を 1 回ずつ辿る。")]
+    #[unchecked]
+    def next_perm(self) -> bool {
+        n = self.len;
+        if n < 2 { return false; }
+        i = n - 2;
+        while i >= 0 && !(self[i] < self[i + 1]) { i -= 1; }
+        if i >= 0 {
+            j = n - 1;
+            while j > i + 1 && !(self[i] < self[j]) { j -= 1; }
+            self[i]<->self[j];
+        }
+        l = i + 1;
+        r = n - 1;
+        while l < r {
+            self[l]<->self[r];
+            l += 1;
+            r -= 1;
+        }
+        return i >= 0;
+    }
+
+    # next_perm の大小を逆にしたもの
+    #[doc("辞書順で前の順列にその場で書き換えて true を返す。最初の順列（昇順）なら降順に戻して false を返す。重複する要素があっても、異なる順列を 1 回ずつ辿る。")]
+    #[unchecked]
+    def prev_perm(self) -> bool {
+        n = self.len;
+        if n < 2 { return false; }
+        i = n - 2;
+        while i >= 0 && !(self[i + 1] < self[i]) { i -= 1; }
+        if i >= 0 {
+            j = n - 1;
+            while j > i + 1 && !(self[j] < self[i]) { j -= 1; }
+            self[i]<->self[j];
+        }
+        l = i + 1;
+        r = n - 1;
+        while l < r {
+            self[l]<->self[r];
+            l += 1;
+            r -= 1;
+        }
+        return i >= 0;
+    }
+
+    #[property]
+    #[doc("要素を昇順に並べた状態から、異なる順列を辞書順にすべて辿る反復対象を返す。元の配列は変えない。空配列は空の順列を 1 回だけ返す。")]
+    def perms(ro self) -> Permutations<T> {
+        return Permutations(self.sorted, true);
+    }
+
     # 比較関数 cmp で安定ソートした新しい配列を返す（元の配列は変更しない）。
     # cmp(a, b) は a が b より厳密に前なら真（C++ の厳密弱順序）。
     # 小区間（幅16以下）は挿入ソート、以降はボトムアップのマージソートで
@@ -1731,7 +1786,43 @@ class ArrayIter<T> {
         self.arr[self.i - 1] = v;
     }
 }
+# 順列の全列挙（`perms(n)` / `a.perms`）の反復対象。開始の並びを持つ値で、
+# for のたびに反復子を作るので、何度でも最初から辿れる
+value class Permutations<T> {
+    private first: [T];
+    private nonempty: bool;
 
+    def __init__(self, ro first: [T], nonempty: bool) {
+        self.first = first;
+        self.nonempty = nonempty;
+    }
+
+    def __iter__(ro self) -> PermutationIter<T> {
+        return PermutationIter(self.first, self.nonempty);
+    }
+}
+
+# 作業用の配列を 1 本だけ持ち、next_perm で進める。渡す順列はその複製なので、
+# ループの中で書き換えたり保存したりしても次の周回に影響しない
+class PermutationIter<T> {
+    private cur: [T];
+    private more: bool;
+
+    def __init__(self, ro first: [T], more: bool) {
+        self.cur = first;
+        self.more = more;
+    }
+
+    def __has_next__(self) -> bool {
+        return self.more;
+    }
+
+    def __next__(self) -> [T] {
+        v: [T] = self.cur;
+        self.more = self.cur.next_perm();
+        return v;
+    }
+}
 
 #[doc("0 を返す初期値ファクトリ。")]
 def zero_int() -> int { return 0; }
@@ -1845,5 +1936,10 @@ def iota(l: int, r: int) -> [int] {
     a: [int] = [0; n];
     for i in n { a[i] = l + i; }
     return a;
+}
+
+#[doc("0 から n - 1 までの順列を辞書順にすべて辿る反復対象を返す。n が 0 なら空の順列を 1 回返し、n が負なら何も返さない。")]
+def perms(n: int) -> Permutations<int> {
+    return Permutations(iota(n), n >= 0);
 }
 
