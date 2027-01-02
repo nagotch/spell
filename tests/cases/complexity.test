@@ -2412,3 +2412,67 @@ for x in g[0]:
     print(x)
 SP
 
+=== complexity-permutations
+# 順列の反復は n! 回として数える。長さの分からない while は未推定のまま
+--- script
+cat > a.sp <<'SP'
+def main():
+    >> n where(1 <= n <= 10)
+    s = 0
+    for p in perms(n):
+        s += p[0]
+    a = iota(n)
+    for p in a.perms:
+        s += p[0]
+    for i, p in perms(n).enum:
+        s += i
+    s += [p[-1] for p in perms(n)].sum
+    b = iota(n)
+    b.next_perm()
+    b.prev_perm()
+    print(s, b)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'n! * n' actual
+grep -F 'プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+cat > b.sp <<'SP'
+for p in perms(12):
+    print(p[0])
+SP
+"$SPELL" --complexity b.sp > actual
+grep '時間 .*【警告】' actual
+cat > c.sp <<'SP'
+n = in
+a = iota(n)
+while a.next_perm():
+    pass
+print(a)
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F 'while の反復上限が不明' actual
+! grep -F 'next_perm の本体費' actual
+
+=== complexity-radix
+# 桁数は値の大きさの対数。大きさが分からなくても 64 桁以下
+--- script
+cat > a.sp <<'SP'
+def main():
+    x = in
+    t = in<str>
+    d = x.digits(2)
+    e = x.digits(10, 20)
+    s = d.from_digits(2) + t.from_base(16) + x.to_base(36).len
+    for v in e:
+        s += v
+    y = s * s
+    for v in y.digits(7):
+        s += v
+    print(s, y.to_base(2))
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'log(x)' actual
+grep -F 't.len' actual
+grep -F 'プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+
