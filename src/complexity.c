@@ -1053,7 +1053,9 @@ typedef enum {
     M_UNIT, M_GCD, M_POW, M_INV, M_BOOLS, M_BITS, M_DECIMAL, READ_ARRAY2, READ_FLOAT,
     STR_COUNT, STR_REPLACE, PRINTABLE_INF_ARRAY,
     // 座標圧縮。a.compress、Compress(xs)、add_all、build、二分探索、map
-    ARRAY_COMPRESS, COMPRESS_FROM, COMPRESS_EXTEND, COMPRESS_BUILD, COMPRESS_SEARCH, COMPRESS_MAP
+    ARRAY_COMPRESS, COMPRESS_FROM, COMPRESS_EXTEND, COMPRESS_BUILD, COMPRESS_SEARCH, COMPRESS_MAP,
+    // 連番の配列。iota(n)・iota(l, r) と r.to_array
+    IOTA, RANGE_TO_ARRAY
 } Operation;
 
 typedef struct {
@@ -1241,7 +1243,7 @@ static Operation operation(const Analysis* a, const Node* n) {
     if (!f || !f->from_prelude) return UNMODELED;
     static const Rule plain[] = {
         {"read_int", READ_INT}, {"read_ints", READ_ARRAY}, {"read_ints_dec", READ_ARRAY},
-        {"__count_range", COUNT_RANGE},
+        {"__count_range", COUNT_RANGE}, {"iota", IOTA},
         {"print_int", PRINT_INT}, {"__print_int_array", PRINT_ARRAY},
         {"__print_int_array_no_newline", PRINT_ARRAY}, {"print_yn", PRINT_INT},
         {"print_str", PRINT_STRING}, {"__println", PRINT_STRING}, {"__eprintln", PRINT_STRING},
@@ -1295,6 +1297,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         if (named(f->name, f->len, "__init__")) return RANGE_NEW;
         // step は同じ区間から飛び飛びに取るので、回数は元の区間以下
         if (named(f->name, f->len, "rev") || named(f->name, f->len, "step")) return SIZE_PRESERVING;
+        if (named(f->name, f->len, "to_array")) return RANGE_TO_ARRAY;
         return UNMODELED;
     }
     if (class_has_lang(f->klass, "str")) {
@@ -2262,6 +2265,8 @@ static const Bound* tree_query(Analysis* a, const Node* n, const Function* f, Si
     return work;
 }
 
+static const Bound* range_trips(Analysis* a, Size lo, Size hi, bool inclusive);
+
 static Estimate estimate_call(Analysis* a, const Node* n) {
     if (ignored_debug(n)) return (Estimate){&one, {0}};
     if (n->lit_id > 0) {
@@ -2579,6 +2584,27 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             result.nonneg = true;
             result.bound = result.iterations = extent(a, first);
             break;
+        case IOTA: case RANGE_TO_ARRAY: {
+            // 要素数と値の大きさは範囲と同じ規則で決める。r.to_array は範囲の回数をそのまま使う
+            const Bound* count = first.iterations;
+            Size element = {.bound = first.bound, .nonneg = first.nonneg};
+            if (op == IOTA) {
+                Size lo = f->nparams == 2 ? args[0] : constant(a, 0);
+                Size hi = f->nparams == 2 ? args[1] : args[0];
+                count = range_trips(a, lo, hi, false);
+                element.nonneg = nonnegative(lo);
+                element.bound = element.nonneg ? extent(a, hi) : combine(a, MAXIMUM, lo.bound, hi.bound);
+                // 下端が 0 以上なら、長さは上端を超えない
+                if (element.nonneg) {
+                    length_tag(&result, hi);
+                    result.unit = hi.unit;
+                }
+            }
+            result.bound = count;
+            result.element = save_size(a, element);
+            work = scale_numeric(a, require_size(a, n, count, "連番の配列の要素数が不明"), COST_ARRAY_RW);
+            break;
+        }
         case SIZE_PRESERVING:
             result = first;
             if (first.kind == RANGE && named(f->name, f->len, "step")) {
@@ -2963,8 +2989,6 @@ static bool decreasing(const Node* expr, const Node* key, bool* logarithmic) {
         || (expr->op.binop == OP_SHR && step > 0 && step < 64);
     return *logarithmic || (expr->op.binop == OP_SUB && step > 0);
 }
-
-static const Bound* range_trips(Analysis* a, Size lo, Size hi, bool inclusive);
 
 typedef struct {
     const Node* counter;
