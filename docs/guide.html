@@ -44,9 +44,10 @@
     <li><a href="#s07">クラス</a></li>
     <li><a href="#s08">ジェネリクス</a></li>
     <li><a href="#s09">関数値とクロージャ</a></li>
-    <li><a href="#s10">辞書</a></li>
+    <li><a href="#s10">辞書とコレクション</a></li>
     <li><a href="#s11">入力</a></li>
     <li><a href="#s12">エラー</a></li>
+    <li><a href="#s13">実行と提出</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -71,7 +72,7 @@
 
 <h2 id="s01"><span class="no">01</span>文と出力</h2>
 <p>
-  プログラムはトップレベルに文を並べて書きます。文は <code>;</code> で終えますが、<code>;</code> は省略できます。その場合、文の終わりは改行でなければなりません（同じ行に次の文を続けるには <code>;</code> が要ります）。ブロック <code>{ }</code> の直後はどちらも要りません。
+  プログラムはトップレベルに文を並べて書きます。改行が文の終わりで、行末の <code>;</code> は要りません（同じ行に次の文を続けるときだけ <code>;</code> で区切ります）。
   式の途中での改行は、括弧の中では自由です。演算子の直後なら被演算子を次の行に置けますが、行末で式が完結していると次の行は新しい文として読まれます。
   出力の基本は <code>print</code> で、複数の引数を空白区切りで1行に出します。
   糖衣として、<code>&lt;&lt;</code> も同じ出力です。
@@ -79,9 +80,9 @@
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>print(1, 2, 3);
-&lt;&lt; "moji";
-&lt;&lt; 40 + 2;</pre>
+<pre>print(1, 2, 3)
+&lt;&lt; "moji"
+&lt;&lt; 40 + 2</pre>
 </figure>
 
 <figure class="out">
@@ -103,8 +104,8 @@ moji
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>print("hyoujun");
-eprint("eraa");</pre>
+<pre>print("hyoujun")
+eprint("eraa")</pre>
 </figure>
 
 <figure class="out">
@@ -127,10 +128,10 @@ eprint("eraa");</pre>
 
 <figure class="code">
   <figcaption>例 — 交換</figcaption>
-<pre>a = 1;
-b = 2;
-a, b = b, a;
-print(a, b);</pre>
+<pre>a = 1
+b = 2
+a, b = b, a
+print(a, b)</pre>
 </figure>
 
 <figure class="out">
@@ -149,8 +150,8 @@ print(a, b);</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>print(-7 / 2, -7 % 2);
-print(2 + 3 * 4, (2 + 3) * 4);</pre>
+<pre>print(-7 / 2, -7 % 2)
+print(2 + 3 * 4, (2 + 3) * 4)</pre>
 </figure>
 
 <figure class="out">
@@ -180,6 +181,7 @@ print(m, 0xff, m.popcount, m.ctz, m.bit(2), 0.ctz)</pre>
 <h2 id="s04"><span class="no">04</span>分岐とループ</h2>
 <p>
   <code>if</code> / <code>elif</code> / <code>else</code> と <code>while</code> があります。
+  ブロックは行末の <code>:</code> と字下げで書きます（<code>{ }</code> で囲んでも同じです）。
   <code>for</code> は反復対象を <code>in</code> の後に書く形で、整数なら「0 から その数−1」、
   範囲なら <code>1..=20</code> のような区間、配列や文字列ならその要素をたどります。
   範囲は <code>a..b</code> が半開区間、<code>a..=b</code> が終端を含みます（昇順のみ。空なら回りません）。降順は <code>(0..n).rev</code>、間隔指定は <code>(0..n).step(k)</code> と書きます。
@@ -188,12 +190,15 @@ print(m, 0xff, m.popcount, m.ctz, m.bit(2), 0.ctz)</pre>
 
 <figure class="code">
   <figcaption>例 — FizzBuzz</figcaption>
-<pre>for i in 1..=20 {
-    if (i % 15 == 0) { print("FizzBuzz"); }
-    elif (i % 3 == 0) { print("Fizz"); }
-    elif (i % 5 == 0) { print("Buzz"); }
-    else { print(i); }
-}</pre>
+<pre>for i in 1..=20:
+    if i % 15 == 0:
+        print("FizzBuzz")
+    elif i % 3 == 0:
+        print("Fizz")
+    elif i % 5 == 0:
+        print("Buzz")
+    else:
+        print(i)</pre>
 </figure>
 
 <figure class="out">
@@ -212,13 +217,14 @@ Buzz</pre>
 
 <figure class="code">
   <figcaption>例 — 連鎖比較と for...else</figcaption>
-<pre>x = 5;
-if (0 &lt; x &lt; 10) { print("in range"); }
-for i in 5 {
-    if (i == 9) { break; }
-} else {
-    print("not found");
-}</pre>
+<pre>x = 5
+if 0 &lt; x &lt; 10:
+    print("in range")
+for i in 5:
+    if i == 9:
+        break
+else:
+    print("not found")</pre>
 </figure>
 
 <figure class="out">
@@ -229,7 +235,7 @@ not found</pre>
 
 <h3 id="search-c形式のfor">C 形式の for</h3>
 <p>
-  C 言語のように <code>for (初期化; 条件; 更新) { }</code> とも書けます。括弧の中を <code>;</code> で区切り、3 つの部分はそれぞれ省略できます。
+  C 言語のように <code>for (初期化; 条件; 更新):</code> とも書けます。括弧の中を <code>;</code> で区切り、3 つの部分はそれぞれ省略できます。
   <code>continue</code> は更新を実行してから条件へ戻り、<code>break</code> は更新を実行せずに抜けます。
   初期化で作った変数はこの <code>for</code> の中だけで使えます。<code>for (n)</code>（n 回の繰り返し）とは、括弧の中に <code>;</code> があるかどうかで区別されます。
   詳しくは<a href="reference.html#search-c-for">リファレンス</a>を見てください。
@@ -237,8 +243,10 @@ not found</pre>
 
 <figure class="code">
   <figcaption>例 — C 形式の for</figcaption>
-<pre>for (i = 1; i * i &lt;= 30; i++) { print(i * i); }
-for (lo, hi = 0, 4; lo &lt; hi; lo, hi = lo + 1, hi - 1) { print(lo, hi); }</pre>
+<pre>for (i = 1; i * i &lt;= 30; i++):
+    print(i * i)
+for (lo, hi = 0, 4; lo &lt; hi; lo, hi = lo + 1, hi - 1):
+    print(lo, hi)</pre>
 </figure>
 
 <figure class="out">
@@ -254,25 +262,25 @@ for (lo, hi = 0, 4; lo &lt; hi; lo, hi = lo + 1, hi - 1) { print(lo, hi); }</pre
 
 <h3 id="search-短縮形">短縮形</h3>
 <p>
-  ループには <code>@</code> を使った短縮形があります。<code>i@n { }</code> は <code>for i in n { }</code>、
-  <code>@n { }</code> は変数なしの n 回繰り返し、<code>@ { }</code> は <code>while true { }</code>（無限ループ）です。また <code>break</code> は <code>!;</code>、
-  <code>continue</code> は <code>^;</code> とも書けます。
+  ループには <code>@</code> を使った短縮形があります。<code>i@n:</code> は <code>for i in n:</code>、
+  <code>@n:</code> は変数なしの n 回繰り返し、<code>@:</code> は <code>while true:</code>（無限ループ）です。また <code>break</code> は <code>!</code>、
+  <code>continue</code> は <code>^</code> とも書けます。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>i = 0;
-while (1 == 1) {
-    i += 1;
-    if (i == 3) { !; }
-}
-print(i);
-s = 0;
-for k in 6 {
-    if (k % 2 == 1) { ^; }
-    s += k;
-}
-print(s);</pre>
+<pre>i = 0
+while true:
+    i += 1
+    if i == 3:
+        !
+print(i)
+s = 0
+for k in 6:
+    if k % 2 == 1:
+        ^
+    s += k
+print(s)</pre>
 </figure>
 
 <figure class="out">
@@ -287,7 +295,8 @@ print(s);</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>for i in (0..3).rev { print(i); }</pre>
+<pre>for i in (0..3).rev:
+    print(i)</pre>
 </figure>
 
 <figure class="out">
@@ -306,14 +315,15 @@ print(s);</pre>
 
 <figure class="code">
   <figcaption>例 — 書き戻し</figcaption>
-<pre>a = [1, 2, 3];
-for x in a { x = x * 2; }
-print(a);
-s = "ABCA";
-for c in s {
-    if (c != "A") { c = "."; }
-}
-print(s);</pre>
+<pre>a = [1, 2, 3]
+for x in a:
+    x = x * 2
+print(a)
+s = "ABCA"
+for c in s:
+    if c != "A":
+        c = "."
+print(s)</pre>
 </figure>
 
 <figure class="out">
@@ -334,13 +344,15 @@ A..A</pre>
   <figcaption>例 — bit 全探索</figcaption>
 <pre>a = [3, 1, 4, 1]
 best = 0
-for mask in 1 &lt;&lt; 4 {
+for mask in 1 &lt;&lt; 4:
     s = 0
-    for i in mask.bits { s += a[i] }
-    if (s % 2 == 0) { best = max(best, s) }
-}
+    for i in mask.bits:
+        s += a[i]
+    if s % 2 == 0:
+        best = max(best, s)
 print(best)
-for sub in 0b101.submasks { print(sub) }
+for sub in 0b101.submasks:
+    print(sub)
 print(0b101.bits)</pre>
 </figure>
 
@@ -355,7 +367,7 @@ print(0b101.bits)</pre>
 </figure>
 
 <h2 id="s05"><span class="no">05</span>配列と文字列</h2>
-<p>配列と文字列の操作をつなげて書く方法と定番の例は、<a href="method-chain.html">メソッドチェーン集</a>にまとめています。</p>
+<p>配列と文字列の操作をつなげて書く方法と定番の例は<a href="method-chain.html">メソッドチェーン集</a>に、メソッドの一覧は<a href="lib/array.html">array</a> と <a href="lib/str.html">str</a> にまとめています。</p>
 <p>
   配列は <code>[3, 1, 4]</code> のようなリテラルと、<code>[0; 5]</code> のような「値と長さ」の形で作れます。
   長さは <code>a.len</code>、逆順のコピーは <code>a.rev</code> です。<code>+</code> は連結、<code>*</code> は繰り返し、
@@ -365,15 +377,16 @@ print(0b101.bits)</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>a = [3, 1, 4, 1, 5];
-s = 0;
-for x in a { s += x; }
-print(s);
-print(a.len);
-print(a.rev);
-b = [0; 5];
-b[2] = 7;
-print(b);</pre>
+<pre>a = [3, 1, 4, 1, 5]
+s = 0
+for x in a:
+    s += x
+print(s)
+print(a.len)
+print(a.rev)
+b = [0; 5]
+b[2] = 7
+print(b)</pre>
 </figure>
 
 <figure class="out">
@@ -386,8 +399,8 @@ print(b);</pre>
 
 <figure class="code">
   <figcaption>例 — 連結と繰り返し</figcaption>
-<pre>print([1, 2] + [3]);
-print([7] * 3);</pre>
+<pre>print([1, 2] + [3])
+print([7] * 3)</pre>
 </figure>
 
 <figure class="out">
@@ -410,13 +423,13 @@ print([7] * 3);</pre>
 
 <figure class="code">
   <figcaption>例 — 矢印で append</figcaption>
-<pre>a = [3, 1, 4];
-a &lt;- 1;
-a &lt;- 5;
-print(a);
-n = a &lt;- 9;
-print(n);
-print(a);</pre>
+<pre>a = [3, 1, 4]
+a &lt;- 1
+a &lt;- 5
+print(a)
+n = a &lt;- 9
+print(n)
+print(a)</pre>
 </figure>
 
 <figure class="out">
@@ -428,14 +441,14 @@ print(a);</pre>
 
 <figure class="code">
   <figcaption>例 — append</figcaption>
-<pre>a = [3, 1, 4];
-a.append(1);
-a.append(5);
-print(a);
-print(a.len);
-n = a.append(9);
-print(n);
-print(a);</pre>
+<pre>a = [3, 1, 4]
+a.append(1)
+a.append(5)
+print(a)
+print(a.len)
+n = a.append(9)
+print(n)
+print(a)</pre>
 </figure>
 
 <figure class="out">
@@ -460,14 +473,91 @@ print(a);</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>&lt;&lt; "abc".rev;
-print("A"[0]);</pre>
+<pre>&lt;&lt; "abc".rev
+print("A"[0])</pre>
 </figure>
 
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>cba
 A</pre>
+</figure>
+
+<h3 id="guide-slice">スライス</h3>
+<p>
+  <code>a[l:r]</code> は <code>l</code> 以上 <code>r</code> 未満を取り出します。端は省略でき、負の添字は末尾から数えます。
+  結果はコピーなので、書き換えても元は変わりません。<code>str</code> にも使えます（ステップ <code>a[::2]</code> はありません。
+  端の扱いは<a href="sugar.html#sugar-slice">糖衣集</a>）。
+</p>
+
+<figure class="code">
+  <figcaption>例 — スライス</figcaption>
+<pre>a = [10, 20, 30, 40, 50]
+print(a[1:3])
+print(a[:2])
+print(a[-2:])
+print("spell"[1:4])
+b = a[1:3]
+b[0] = 99
+print(a[1], b[0])</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>20 30
+10 20
+40 50
+pel
+20 99</pre>
+</figure>
+
+<h3 id="guide-sort">並べ替え</h3>
+<p>
+  <code>a.sorted</code> は昇順のコピー、降順は <code>a.sorted.rev</code>、<code>a</code> 自体を並べ替えるのは <code>a.sort()</code> です。
+  キーで並べるときは <code>a.sort_by(キー)</code>（コピーが欲しければ <code>a.sorted_by(キー)</code>）を使います。
+  第 2 キーまで指定するにはタプルを返します（<a href="lib/array.html#m-sort_by">array の sort_by</a>）。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 昇順・降順と sort_by</figcaption>
+<pre>a = [3, 1, 4, 1, 5]
+print(a.sorted)
+print(a.sorted.rev)
+print(a)
+p = [("bob", 70), ("ann", 90), ("cat", 70)]
+p.sort_by(x =&gt; (-x[1], x[0]))
+for name, score in p:
+    print(name, score)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 1 3 4 5
+5 4 3 1 1
+3 1 4 1 5
+ann 90
+bob 70
+cat 70</pre>
+</figure>
+
+<h3 id="guide-fstring">f-string</h3>
+<p>
+  <code>f"...{式}..."</code> で値を文字列に埋め込みます。<code>{x:03d}</code> のような書式指定はありません
+  （<a href="sugar.html#sugar-fstring">糖衣集</a>）。
+</p>
+
+<figure class="code">
+  <figcaption>例 — f-string</figcaption>
+<pre>n = 3
+a = [1, 2, 3]
+print(f"n={n}, n*n={n * n}")
+print(f"[{a}]")</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>n=3, n*n=9
+[1 2 3]</pre>
 </figure>
 
 <h2 id="s06"><span class="no">06</span>関数</h2>
@@ -478,11 +568,11 @@ A</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>def fib(n: int) -&gt; int {
-    if (n &lt; 2) { return n; }
-    return fib(n - 1) + fib(n - 2);
-}
-print(fib(20));</pre>
+<pre>def fib(n: int) -&gt; int:
+    if n &lt; 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+print(fib(20))</pre>
 </figure>
 
 <figure class="out">
@@ -501,21 +591,19 @@ print(fib(20));</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>class Rect {
-    w: int;
-    h: int;
-    def __init__(self, w: int, h: int) {
-        self.w = w;
-        self.h = h;
-    }
-    def area(self) -&gt; int { return self.w * self.h; }
-    def __str__(self) -&gt; str {
-        return self.w.__str__() + "x" + self.h.__str__();
-    }
-}
-r = Rect(3, 4);
-print(r.area());
-&lt;&lt; r;</pre>
+<pre>class Rect:
+    w: int
+    h: int
+    def __init__(self, w: int, h: int):
+        self.w = w
+        self.h = h
+    def area(self) -&gt; int:
+        return self.w * self.h
+    def __str__(self) -&gt; str:
+        return self.w.__str__() + "x" + self.h.__str__()
+r = Rect(3, 4)
+print(r.area())
+&lt;&lt; r</pre>
 </figure>
 
 <figure class="out">
@@ -541,15 +629,16 @@ print(r.area());
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>class Box&lt;T&gt; {
-    v: T;
-    def __init__(self, v: T) { self.v = v; }
-    def get(self) -&gt; T { return self.v; }
-}
-b: Box&lt;int&gt; = Box(42);
-print(b.get());
-s: Box&lt;str&gt; = Box("spell");
-&lt;&lt; s.get();</pre>
+<pre>class Box&lt;T&gt;:
+    v: T
+    def __init__(self, v: T):
+        self.v = v
+    def get(self) -&gt; T:
+        return self.v
+b: Box&lt;int&gt; = Box(42)
+print(b.get())
+s: Box&lt;str&gt; = Box("spell")
+&lt;&lt; s.get()</pre>
 </figure>
 
 <figure class="out">
@@ -566,15 +655,17 @@ spell</pre>
 
 <figure class="code">
   <figcaption>例 — 数値の型パラメータと型の別名</figcaption>
-<pre>class Mat&lt;R: int, C: int&gt; {
-    d: [[int]];
-    def __init__(self) { self.d = [[0; C]; R]; }
-    def mul(self, o: Mat&lt;C, R&gt;) -&gt; Mat&lt;R, R&gt; { return Mat&lt;R, R&gt;(); }
-    def size(self) -&gt; int { return R * C; }
-}
-type Wide = Mat&lt;2, 3&gt;;
-a: Wide = Mat&lt;2, 3&gt;();
-print(a.size(), a.mul(Mat&lt;3, 2&gt;()).size());</pre>
+<pre>class Mat&lt;R: int, C: int&gt;:
+    d: [[int]]
+    def __init__(self):
+        self.d = [[0; C]; R]
+    def mul(self, o: Mat&lt;C, R&gt;) -&gt; Mat&lt;R, R&gt;:
+        return Mat&lt;R, R&gt;()
+    def size(self) -&gt; int:
+        return R * C
+type Wide = Mat&lt;2, 3&gt;
+a: Wide = Mat&lt;2, 3&gt;()
+print(a.size(), a.mul(Mat&lt;3, 2&gt;()).size())</pre>
 </figure>
 
 <figure class="out">
@@ -594,11 +685,12 @@ print(a.size(), a.mul(Mat&lt;3, 2&gt;()).size());</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>def apply(f: fn(int) -&gt; int, x: int) -&gt; int { return f(x); }
-print(apply(x =&gt; x * x, 7));
-base = 10;
-add = (y: int) =&gt; y + base;
-print(add(5));</pre>
+<pre>def apply(f: fn(int) -&gt; int, x: int) -&gt; int:
+    return f(x)
+print(apply(x =&gt; x * x, 7))
+base = 10
+add = (y: int) =&gt; y + base
+print(add(5))</pre>
 </figure>
 
 <figure class="out">
@@ -607,7 +699,7 @@ print(add(5));</pre>
 15</pre>
 </figure>
 
-<h2 id="s10"><span class="no">10</span>辞書</h2>
+<h2 id="s10"><span class="no">10</span>辞書とコレクション</h2>
 <p>
   <code>Dict&lt;K, V&gt;</code> は prelude のクラスです。キーは <code>__hash__</code> と <code>__eq__</code> を持つ型なら何でも使えます。
   読み取り <code>d[k]</code> は、キーが無ければ値の型のゼロ値を返すだけで、辞書は増えません。
@@ -618,12 +710,14 @@ print(add(5));</pre>
 
 <figure class="code">
   <figcaption>例 — 単語の数え上げ</figcaption>
-<pre>ws = ["a", "b", "a", "c", "b", "a"];
-cnt: Dict&lt;str, int&gt; = Dict();
-for w in ws { cnt[w] += 1; }
-for k in cnt { print(k, cnt[k]); }
-print(cnt.len);
-print(cnt.has("z"));</pre>
+<pre>ws = ["a", "b", "a", "c", "b", "a"]
+cnt: Dict&lt;str, int&gt; = Dict()
+for w in ws:
+    cnt[w] += 1
+for k in cnt:
+    print(k, cnt[k])
+print(cnt.len)
+print(cnt.has("z"))</pre>
 </figure>
 
 <figure class="out">
@@ -641,6 +735,30 @@ false</pre>
   生成には型の手がかり（注釈など）が要ります。辞書自体に文字列化は無いので、そのまま <code>print</code> には渡せません。
 </p>
 
+<h3 id="guide-set">Set（集合）</h3>
+<p>
+  <code>Set&lt;T&gt;()</code> で作り、<code>add</code> / <code>remove</code> / <code>in</code> で使います。反復は挿入順です。
+  集合のリテラルはありません（<code>{1, 2}</code> は後述の座標です）。詳しくは<a href="lib/set.html">Set</a>。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 重複を除いて数える</figcaption>
+<pre>seen = Set&lt;int&gt;()
+for x in [3, 1, 3, 2, 1]:
+    seen.add(x)
+print(seen.len, 3 in seen, 9 not in seen)
+seen.remove(3)
+for x in seen:
+    print(x)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3 true true
+1
+2</pre>
+</figure>
+
 <h3 id="search-deque-両端キュー">Deque（両端キュー）</h3>
 <p>
   <code>Deque&lt;T&gt;</code> は両端から出し入れできるキューです。<code>push_back</code> と <code>pop_front</code> を使えば Queue、
@@ -653,14 +771,14 @@ false</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>q = Deque();
-q.push_back(1);
-q.push_back(2);
-q.push_front(0);
-print(q.len);
-print(q.pop_front());
-print(q.pop_back());
-print(q.front());</pre>
+<pre>q = Deque()
+q.push_back(1)
+q.push_back(2)
+q.push_front(0)
+print(q.len)
+print(q.pop_front())
+print(q.pop_back())
+print(q.front())</pre>
 </figure>
 
 <figure class="out">
@@ -686,14 +804,14 @@ print(q.front());</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>q = Deque();
-q &lt;- 1;
-q &lt;- 2;
-0 -&gt; q;
-print(q.pop_front());
-q -&gt; x;
-print(x);
-print(q.front());</pre>
+<pre>q = Deque()
+q &lt;- 1
+q &lt;- 2
+0 -&gt; q
+print(q.pop_front())
+q -&gt; x
+print(x)
+print(q.front())</pre>
 </figure>
 
 <figure class="out">
@@ -708,6 +826,36 @@ print(q.front());</pre>
   （debug 実行では位置つきで停止し、提出モードでは未定義です）。
 </p>
 
+<h3 id="guide-heap">Heap（優先度付きキュー）</h3>
+<p>
+  <code>Heap&lt;T&gt;()</code> は小さい順に取り出すキューです。<code>push</code> で入れ、<code>pop</code> で最小値を取り出し、
+  <code>peek</code> で覗きます。順序はキー関数で変えられ、<code>Heap&lt;int&gt;(-_)</code> は大きい順になります。
+  空の <code>Heap</code> は偽なので <code>while h:</code> で回せます（<a href="lib/heap.html">Heap</a>）。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 小さい順と大きい順</figcaption>
+<pre>h = Heap&lt;int&gt;()
+for v in [5, 1, 3]:
+    h.push(v)
+print(h.peek, h.len)
+while h:
+    print(h.pop())
+big = Heap&lt;int&gt;(-_)
+big.push(1)
+big.push(9)
+print(big.pop())</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 3
+1
+3
+5
+9</pre>
+</figure>
+
 <h3 id="search-pos2-pos3-座標">Pos2 / Pos3（座標）</h3>
 <p>
   <code>Pos2</code> と <code>Pos3</code> は座標を表す prelude のクラスで、フィールドは <code>x</code>、<code>y</code>（と <code>z</code>）です。
@@ -720,12 +868,13 @@ print(q.front());</pre>
 
 <figure class="code">
   <figcaption>例 — 座標の演算と4方向</figcaption>
-<pre>p = {1, 2};
-q = {2, 3};
-print(p + q);
-print(p.x, p.y);
-dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
-for d in dirs { print(p + d); }</pre>
+<pre>p = {1, 2}
+q = {2, 3}
+print(p + q)
+print(p.x, p.y)
+dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}]
+for d in dirs:
+    print(p + d)</pre>
 </figure>
 
 <figure class="out">
@@ -740,12 +889,12 @@ for d in dirs { print(p + d); }</pre>
 
 <figure class="code">
   <figcaption>例 — グリッドへの添字と辞書のキー</figcaption>
-<pre>g = [[1, 2], [3, 4]];
-print(g[{0, 1}]);
-dist: Dict&lt;Pos2, int&gt; = Dict();
-dist[{0, 0}] = 5;
-print(dist[{0, 0}]);
-print(dist.has({1, 1}));</pre>
+<pre>g = [[1, 2], [3, 4]]
+print(g[{0, 1}])
+dist: Dict&lt;Pos2, int&gt; = Dict()
+dist[{0, 0}] = 5
+print(dist[{0, 0}])
+print(dist.has({1, 1}))</pre>
 </figure>
 
 <figure class="out">
@@ -763,17 +912,18 @@ false</pre>
   型は <code>in&lt;(int, int, int)&gt;[m]</code> のように式の中にも書けます（<code>in_str</code> は <code>in&lt;str&gt;</code> の別名です）。
   行全体は <code>in_line</code> です。入力が1始まりのときは <code>a- = in[n]</code> と書くと、
   読みながら各要素から1を引いてくれます。
-  糖衣として <code>&gt;&gt; x;</code> という入力の形もあり、
-  <code>&gt;&gt; a, b, c;</code> のように対象を並べると、左から順に1つずつ読みます。
+  糖衣として <code>&gt;&gt; x</code> という入力の形もあり、
+  <code>&gt;&gt; a, b, c</code> のように対象を並べると、左から順に1つずつ読みます。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>n = in;
-a = in[n];
-s = 0;
-for x in a { s += x; }
-print(s);</pre>
+<pre>n = in
+a = in[n]
+s = 0
+for x in a:
+    s += x
+print(s)</pre>
 </figure>
 
 <figure class="out">
@@ -789,9 +939,10 @@ print(s);</pre>
 
 <figure class="code">
   <figcaption>例 — 型に従う入力</figcaption>
-<pre>n = in;
-people: [(str, int)] = in[n];
-for name, age in people { print(name, age); }</pre>
+<pre>n = in
+people: [(str, int)] = in[n]
+for name, age in people:
+    print(name, age)</pre>
 </figure>
 
 <figure class="out">
@@ -809,8 +960,8 @@ bob 20</pre>
 
 <figure class="code">
   <figcaption>例 — 複数の入力</figcaption>
-<pre>>> a, b, c;
-print(a + b + c);</pre>
+<pre>&gt;&gt; a, b, c
+print(a + b + c)</pre>
 </figure>
 
 <figure class="out">
@@ -820,9 +971,9 @@ print(a + b + c);</pre>
 
 <figure class="code">
   <figcaption>例 — 1始まりの入力</figcaption>
-<pre>n = in;
-a- = in[n];
-print(a);</pre>
+<pre>n = in
+a- = in[n]
+print(a)</pre>
 </figure>
 
 <figure class="out">
@@ -831,7 +982,7 @@ print(a);</pre>
 </figure>
 
 <p>
-  Yes / No の出力には <code>yn</code> があります。<code>yn 条件;</code> で、真なら <code>Yes</code>、偽なら <code>No</code> を出します。
+  Yes / No の出力には <code>yn</code> があります。<code>yn 条件</code> で、真なら <code>Yes</code>、偽なら <code>No</code> を出します。
 </p>
 
 <h3 id="search-ファイルとコマンドライン引数">ファイルとコマンドライン引数</h3>
@@ -845,13 +996,13 @@ print(a);</pre>
 
 <figure class="code">
   <figcaption>例 — 引数を1つ受け取って実行したとき</figcaption>
-<pre>a = args();
-print(a.len);
-print(a[1]);
-ok = write_file("memo.txt", "hi");
-d = read_file("memo.txt");
-print(d.ok);
-print(d.text);</pre>
+<pre>a = args()
+print(a.len)
+print(a[1])
+ok = write_file("memo.txt", "hi")
+d = read_file("memo.txt")
+print(d.ok)
+print(d.text)</pre>
 </figure>
 
 <figure class="out">
@@ -870,18 +1021,30 @@ hi</pre>
 
 <figure class="code">
   <figcaption>ERR.SP</figcaption>
-<pre>x: int = 1 &lt; 2;</pre>
+<pre>x: int = 1 &lt; 2</pre>
 </figure>
 
 <figure class="out">
   <figcaption>コンパイラの出力</figcaption>
 <pre>err.sp:1:1: エラー: 変数`x`の型は`int`ですが、`bool`が代入されています
-1 | x: int = 1 &lt; 2;
+1 | x: int = 1 &lt; 2
   | ^</pre>
 </figure>
 
 <p class="note">
   言語サーバー <code>spell-lsp</code> を使えば、この診断はエディタの中にもそのまま出ます（<a href="editor.html">エディタ連携</a>）。
+</p>
+
+<h2 id="s13"><span class="no">13</span>実行と提出</h2>
+<p>
+  手元では <code>spell main.sp</code> でコンパイルしてすぐ実行します。AtCoder へは、<code>--submit -S</code> で作った
+  <code>main.ll</code> を、言語「LLVM IR (Clang 21.1.0)」で提出します。
+</p>
+<pre class="plain">spell main.sp &lt; input.txt     # 手元で実行（debug() が有効）
+spell --submit -S main.sp     # 提出する main.ll を作る</pre>
+<p class="note">
+  提出用では <code>debug()</code> の文が消え、整数のオーバーフローや 0 除算などは検査されません。
+  指定の一覧、アセンブリでの提出、計算量の見積もりは<a href="cli.html">実行と提出</a>を参照してください。
 </p>
 
 </main>

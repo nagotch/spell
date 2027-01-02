@@ -29,10 +29,11 @@
     <a href="https://github.com/nagotch/spell">GitHub</a>
   </nav>
 </header>
-<div class="layout">
+<div class="layout lib-layout">
 <aside class="side">
-  <p class="side-h">基本の型</p>
-  <ul class="side-list">
+  <details class="side-group">
+    <summary class="side-h">基本の型</summary>
+    <ul class="side-list">
     <li><a href="str.html">str</a></li>
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
@@ -42,9 +43,11 @@
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
     <li><a href="option.html">Option&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">コレクション</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">コレクション</summary>
+    <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
@@ -56,33 +59,41 @@
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">座標と範囲</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">座標と範囲</summary>
+    <ul class="side-list">
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
     <li><a href="iota.html">iota</a></li>
     <li><a href="dir4.html">DIR4 / DIR8</a></li>
-  </ul>
-  <p class="side-h">数学と探索</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">数学と探索</summary>
+    <ul class="side-list">
     <li><a href="perms.html">perms</a></li>
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
-  </ul>
-  <p class="side-h">組み込み</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">組み込み</summary>
+    <ul class="side-list">
     <li><a href="print.html">print</a></li>
     <li><a href="eprint.html">eprint</a></li>
     <li><a href="exit.html">exit</a></li>
     <li><a href="min.html">min</a></li>
     <li><a href="max.html">max</a></li>
     <li><a href="abs.html">abs</a></li>
-  </ul>
-  <p class="side-h">入力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">入力</summary>
+    <ul class="side-list">
     <li><a href="read_int.html">read_int</a></li>
     <li><a href="read_ints.html">read_ints</a></li>
     <li><a href="read_ints2.html">read_ints2</a></li>
@@ -91,26 +102,34 @@
     <li><a href="read_tokens.html">read_tokens</a></li>
     <li><a href="read_line.html">read_line</a></li>
     <li><a href="read_str.html">read_str</a></li>
-  </ul>
-  <p class="side-h">出力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">出力</summary>
+    <ul class="side-list">
     <li><a href="print_int.html">print_int</a></li>
     <li><a href="print_str.html">print_str</a></li>
     <li><a href="print_yn.html">print_yn</a></li>
-  </ul>
-  <p class="side-h">引数とファイル</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">引数とファイル</summary>
+    <ul class="side-list">
     <li><a href="filedata.html">FileData</a></li>
     <li><a href="args.html">args</a></li>
     <li><a href="read_file.html">read_file</a></li>
     <li><a href="write_file.html">write_file</a></li>
-  </ul>
-  <p class="side-h">文字</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">文字</summary>
+    <ul class="side-list">
     <li><a href="chr.html">chr</a></li>
-  </ul>
-  <p class="side-h">初期値ファクトリ</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">初期値ファクトリ</summary>
+    <ul class="side-list">
     <li><a href="zero_mint99.html">zero_mint99</a></li>
     <li><a href="zero_mint17.html">zero_mint17</a></li>
     <li><a href="zero_frac.html">zero_frac</a></li>
@@ -122,9 +141,11 @@
     <li><a href="zero_array.html">zero_array</a></li>
     <li><a href="zero_inf.html">zero_inf</a></li>
     <li><a href="zero_float.html">zero_float</a></li>
-  </ul>
-  <p class="side-h">ドキュメント</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">ドキュメント</summary>
+    <ul class="side-list">
     <li><a href="../index.html">概要</a></li>
     <li><a href="../guide.html">言語ツアー</a></li>
     <li><a href="../reference.html">リファレンス</a></li>
@@ -133,14 +154,39 @@
     <li><a href="../sugar.html">糖衣集</a></li>
     <li><a href="../method-chain.html">チェーン集</a></li>
     <li><a href="../editor.html">エディタ連携</a></li>
-  </ul>
+    </ul>
+  </details>
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ</p>
 <h1 class="page" id="search-ライブラリ">ライブラリ</h1>
 <p class="lede">起動時に読み込まれる prelude が用意する型と関数、およびコンパイラ組み込みの一覧です。項目ごとに個別ページがあり、使い方と実行確認済みの例を載せています。</p>
+<h2 id="purpose">目的から引く</h2>
+<table class="purpose">
+  <tr><th>したいこと</th><th>見るもの</th></tr>
+  <tr><td>入力を読む</td><td><a href="read_int.html"><code>read_int</code></a> <a href="read_ints.html"><code>read_ints</code></a> <a href="read_ints2.html"><code>read_ints2</code></a> <a href="read_token.html"><code>read_token</code></a> <a href="read_line.html"><code>read_line</code></a> <a href="read_str.html"><code>read_str</code></a></td></tr>
+  <tr><td>出力する</td><td><a href="print.html"><code>print</code></a> <a href="print_yn.html"><code>yn</code></a> <a href="eprint.html"><code>eprint</code></a> <a href="exit.html"><code>exit</code></a></td></tr>
+  <tr><td>並べ替える</td><td><a href="array.html#g-並べ替え"><code>sort / sorted_by</code></a></td></tr>
+  <tr><td>合計・最大・個数を出す</td><td><a href="array.html#g-集約"><code>sum / min / count</code></a> <a href="min.html"><code>min</code></a> <a href="max.html"><code>max</code></a></td></tr>
+  <tr><td>変換して絞り込む</td><td><a href="array.html#g-変換"><code>map / filter</code></a> <a href="array.html#g-検索と判定"><code>find_if / any</code></a></td></tr>
+  <tr><td>文字列を扱う</td><td><a href="str.html"><code>str</code></a> <a href="chr.html"><code>chr</code></a></td></tr>
+  <tr><td>数える・対応づける</td><td><a href="dict.html"><code>Dict</code></a> <a href="set.html"><code>Set</code></a></td></tr>
+  <tr><td>順序を保って引く</td><td><a href="orderedset.html"><code>OrderedSet</code></a> <a href="orderedmap.html"><code>OrderedMap</code></a></td></tr>
+  <tr><td>先頭・最小から取り出す</td><td><a href="deque.html"><code>Deque</code></a> <a href="heap.html"><code>Heap</code></a></td></tr>
+  <tr><td>区間の和・最小を求める</td><td><a href="array.html#m-sum_range"><code>sum(l..r)</code></a> <a href="segtree.html"><code>SegTree</code></a> <a href="lazysegtree.html"><code>LazySegTree</code></a> <a href="segtreebeats.html"><code>SegTreeBeats</code></a></td></tr>
+  <tr><td>連結成分をまとめる</td><td><a href="dsu.html"><code>DSU</code></a></td></tr>
+  <tr><td>二分探索する</td><td><a href="first_true.html"><code>first_true</code></a></td></tr>
+  <tr><td>座標を圧縮する</td><td><a href="array.html#m-compress"><code>compress</code></a> <a href="compress.html"><code>Compress</code></a></td></tr>
+  <tr><td>グリッドと座標</td><td><a href="pos2.html"><code>Pos2</code></a> <a href="pos3.html"><code>Pos3</code></a> <a href="dir4.html"><code>DIR4</code></a> <a href="array.html#m-transpose"><code>transpose</code></a></td></tr>
+  <tr><td>余りをとる・分数で計算する</td><td><a href="mint99.html"><code>mint99</code></a> <a href="mint17.html"><code>mint17</code></a> <a href="modint.html"><code>ModInt</code></a> <a href="frac.html"><code>frac</code></a></td></tr>
+  <tr><td>整数の計算と bit 操作</td><td><a href="int.html"><code>int</code></a> <a href="gcd.html"><code>gcd</code></a> <a href="ceil_div.html"><code>ceil_div</code></a> <a href="abs.html"><code>abs</code></a></td></tr>
+  <tr><td>繰り返しと連番</td><td><a href="range.html"><code>Range</code></a> <a href="iota.html"><code>iota</code></a></td></tr>
+  <tr><td>順列を全探索する</td><td><a href="perms.html"><code>perms</code></a> <a href="array.html#m-next_perm"><code>next_perm</code></a> <a href="array.html#m-prev_perm"><code>prev_perm</code></a></td></tr>
+  <tr><td>進数を変換する</td><td><a href="int.html#search-進数変換"><code>digits / to_base</code></a> <a href="array.html#m-from_digits"><code>from_digits</code></a> <a href="str.html#m-from_base"><code>from_base</code></a></td></tr>
+  <tr><td>ファイルと引数</td><td><a href="args.html"><code>args</code></a> <a href="read_file.html"><code>read_file</code></a> <a href="write_file.html"><code>write_file</code></a></td></tr>
+</table>
 <h2 id="search-基本の型">基本の型</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="str.html">
     <span class="tt">str</span>
     <span class="td">文字列。文字コードの列を包む組み込みクラス</span>
@@ -179,7 +225,7 @@
   </a>
 </div>
 <h2 id="search-コレクション">コレクション</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="dict.html">
     <span class="tt">Dict&lt;K, V&gt;</span>
     <span class="td">辞書。無いキーは読むと既定値、書くと登録</span>
@@ -226,7 +272,7 @@
   </a>
 </div>
 <h2 id="search-座標と範囲">座標と範囲</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="pos2.html">
     <span class="tt">Pos2</span>
     <span class="td">二次元座標。リテラル {1, 2} が作る</span>
@@ -249,7 +295,7 @@
   </a>
 </div>
 <h2 id="search-数学と探索">数学と探索</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="perms.html">
     <span class="tt">perms</span>
     <span class="td">順列を辞書順にすべて辿る</span>
@@ -268,7 +314,7 @@
   </a>
 </div>
 <h2 id="search-組み込み">組み込み</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="print.html">
     <span class="tt">print</span>
     <span class="td">値を文字列化して改行つきで標準出力へ出す</span>
@@ -295,7 +341,7 @@
   </a>
 </div>
 <h2 id="search-入力">入力</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="read_int.html">
     <span class="tt">read_int</span>
     <span class="td">標準入力から整数を1つ読む。in の実体</span>
@@ -330,7 +376,7 @@
   </a>
 </div>
 <h2 id="search-出力">出力</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="print_int.html">
     <span class="tt">print_int</span>
     <span class="td">整数を標準出力へ出す（改行は付かない）</span>
@@ -345,7 +391,7 @@
   </a>
 </div>
 <h2 id="search-引数とファイル">引数とファイル</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="filedata.html">
     <span class="tt">FileData</span>
     <span class="td">read_file の結果。ok と text を持つ</span>
@@ -364,14 +410,14 @@
   </a>
 </div>
 <h2 id="search-文字">文字</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="chr.html">
     <span class="tt">chr</span>
     <span class="td">文字コードから長さ1の文字列を作る</span>
   </a>
 </div>
 <h2 id="search-初期値ファクトリ">初期値ファクトリ</h2>
-<div class="toc">
+<div class="toc lib-toc">
   <a href="zero_mint99.html">
     <span class="tt">zero_mint99</span>
     <span class="td">mint99 の 0 を返す初期値ファクトリ</span>

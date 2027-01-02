@@ -71,6 +71,8 @@
   <div><dt>主な用途</dt><dd>競技プログラミング</dd></div>
 </dl>
 
+<p class="see">学ぶ・引く・短く書くなど、目的に合うページは<a href="#s03">目次</a>から選べます。</p>
+
 <h2 id="s01"><span class="no">01</span>最初のプログラム</h2>
 <p>
   <code>&lt;&lt;</code> は「式を評価して1行で出す」出力の糖衣です。
@@ -159,51 +161,79 @@
 </p>
 
 <h2 id="s03"><span class="no">03</span>目次</h2>
+
+<h3 id="toc-learn">初めて学ぶ</h3>
 <div class="toc">
   <a href="guide.html">
     <span class="tno">A</span>
     <span class="tt">言語ツアー</span>
-    <span class="td">文・型・分岐とループから、クラス、ジェネリクス、クロージャ、辞書、入出力まで。例はすべて実行確認済みです。</span>
+    <span class="td">文と型から、配列、関数、クラス、コレクション、入力、提出まで順に読みます。例はすべて実行確認済みです。</span>
+  </a>
+</div>
+
+<h3 id="toc-lookup">競プロ中に引く</h3>
+<div class="toc">
+  <a href="reference.html#quick">
+    <span class="tno">B</span>
+    <span class="tt">早見表</span>
+    <span class="td">入力、出力、反復、配列、辞書の書き方を表で引きます。</span>
   </a>
   <a href="reference.html">
-    <span class="tno">B</span>
-    <span class="tt">リファレンス</span>
-    <span class="td">全機能の一覧。値と型、演算子、組み込み型とメソッド、ダンダープロトコル、入出力の形を引くためのページです。</span>
-  </a>
-  <a href="cli.html">
     <span class="tno">C</span>
-    <span class="tt">実行と提出</span>
-    <span class="td">コンパイルと実行の指定、AtCoder への提出、debug と submit の違い、計算量の見積もり。</span>
-  </a>
-  <a href="grammar.html">
-    <span class="tno">D</span>
-    <span class="tt">文法書</span>
-    <span class="td">字句規則と構文の EBNF。インデントや改行などの境界条件の注記つきで、規則名から定義へ移動できます。</span>
+    <span class="tt">リファレンス</span>
+    <span class="td">言語の規則と仕様。値と型、演算子、文、関数、クラス、組み込み型、入出力。</span>
   </a>
   <a href="lib/index.html">
-    <span class="tno">E</span>
+    <span class="tno">D</span>
     <span class="tt">ライブラリ</span>
-    <span class="td">prelude の型と関数、およびコンパイラ組み込みの個別ページです。使い方と実行確認済みの例を、サイト内検索で引けます。</span>
+    <span class="td">型と関数ごとのページ。メソッドの引数と戻り値を、実行確認済みの例で確かめます。</span>
   </a>
+</div>
+
+<h3 id="toc-short">短く書く</h3>
+<div class="toc">
   <a href="sugar.html">
-    <span class="tno">F</span>
+    <span class="tno">E</span>
     <span class="tt">糖衣集</span>
-    <span class="td">糖衣構文だけを集めた一覧。各糖衣について、記号形とそれが書き換わる正規形を対応させます。</span>
+    <span class="td"><code>&gt;&gt;</code> <code>&lt;&lt;</code> <code>@</code> などの記号形と、それが書き換わる正規形の対応表。</span>
   </a>
   <a href="method-chain.html">
-    <span class="tno">G</span>
+    <span class="tno">F</span>
     <span class="tt">チェーン集</span>
-    <span class="td">競プロでよく使うメソッドチェーンのまとめ。配列・文字列・グリッドの操作、定番レシピ、破壊的メソッドとの区別を扱います。</span>
+    <span class="td">配列・文字列・グリッドの定番をメソッドチェーンで書くレシピと、破壊的メソッドの区別。</span>
+  </a>
+</div>
+
+<h3 id="toc-run">実行・提出・エディタ</h3>
+<div class="toc">
+  <a href="cli.html">
+    <span class="tno">G</span>
+    <span class="tt">実行と提出</span>
+    <span class="td">コンパイルと実行の指定、AtCoder への提出、debug と submit の違い、計算量の見積もり。</span>
   </a>
   <a href="editor.html">
     <span class="tno">H</span>
     <span class="tt">エディタ連携</span>
     <span class="td">言語サーバー spell-lsp と NeoVim の設定。診断が編集のたびに返ります。</span>
   </a>
-  <a href="https://github.com/nagotch/spell/blob/main/docs/language-design.md">
+</div>
+
+<h3 id="toc-spec">詳細仕様</h3>
+<div class="toc">
+  <a href="reference.html#s15">
     <span class="tno">I</span>
+    <span class="tt">約束事と不定な振る舞い</span>
+    <span class="td">提出モードで検査されない操作と、守る必要がある前提。</span>
+  </a>
+  <a href="grammar.html">
+    <span class="tno">J</span>
+    <span class="tt">文法書</span>
+    <span class="td">字句規則と構文の EBNF。インデントや改行の境界条件の注記つきです。</span>
+  </a>
+  <a href="https://github.com/nagotch/spell/blob/main/docs/language-design.md">
+    <span class="tno">K</span>
     <span class="tt">設計メモ</span>
-    <span class="td">言語設計の決定事項とその理由の記録です。仕様の背景を知りたいときに。</span>
+    <span class="td">言語設計の決定事項とその理由の記録（GitHub 上の内部文書）。</span>
   </a>
 </div>
 

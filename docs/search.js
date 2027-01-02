@@ -69,6 +69,12 @@
     return total;
   }
 
+  // 同じ点なら、リファレンス・言語ツアー・実行と提出を先に、構文の定義（文法書）を後に出す
+  function tieRank(entry) {
+    if (/^(cli|guide|reference)\.html/.test(entry.url)) return 0;
+    return entry.url.startsWith("grammar.html") ? 2 : 1;
+  }
+
   function snippet(body, tokens) {
     // Locate the match in the original text, even if normalization changes length.
     const words = body.match(/\S+\s*/gu) ?? [];
@@ -83,10 +89,9 @@
     return (start ? "…" : "") + body.slice(start, end).trim() + (end < body.length ? "…" : "");
   }
 
-  // ページの種類。ライブラリと Markdown は URL で、ほかは title の「 — 」より前で決める
+  // ページの種類。ライブラリは URL で、ほかは title の「 — 」より前で決める
   function kindOf(entry) {
     if (entry.url.startsWith("lib/")) return "ライブラリ";
-    if (entry.url.includes("://")) return "設計メモ";
     if (/^index\.html(#|$)/.test(entry.url)) return "概要";
     return entry.title.split(" — ")[0];
   }
@@ -120,7 +125,7 @@
     const matches = index
       .map((entry) => ({ entry, score: score(entry, tokens, query) }))
       .filter((match) => match.score > 0)
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => b.score - a.score || tieRank(a.entry) - tieRank(b.entry));
 
     status.textContent = matches.length
       ? `${matches.length} 件${matches.length > limit ? `（上位 ${limit} 件を表示）` : ""}`

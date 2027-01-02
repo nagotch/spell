@@ -29,10 +29,11 @@
     <a href="https://github.com/nagotch/spell">GitHub</a>
   </nav>
 </header>
-<div class="layout">
+<div class="layout lib-layout">
 <aside class="side">
-  <p class="side-h">基本の型</p>
-  <ul class="side-list">
+  <details class="side-group" open>
+    <summary class="side-h">基本の型</summary>
+    <ul class="side-list">
     <li><a href="str.html">str</a></li>
     <li><a href="int.html" class="here">int</a></li>
     <li><a href="bool.html">bool</a></li>
@@ -42,9 +43,11 @@
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
     <li><a href="option.html">Option&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">コレクション</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">コレクション</summary>
+    <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
@@ -56,33 +59,41 @@
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">座標と範囲</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">座標と範囲</summary>
+    <ul class="side-list">
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
     <li><a href="iota.html">iota</a></li>
     <li><a href="dir4.html">DIR4 / DIR8</a></li>
-  </ul>
-  <p class="side-h">数学と探索</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">数学と探索</summary>
+    <ul class="side-list">
     <li><a href="perms.html">perms</a></li>
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
-  </ul>
-  <p class="side-h">組み込み</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">組み込み</summary>
+    <ul class="side-list">
     <li><a href="print.html">print</a></li>
     <li><a href="eprint.html">eprint</a></li>
     <li><a href="exit.html">exit</a></li>
     <li><a href="min.html">min</a></li>
     <li><a href="max.html">max</a></li>
     <li><a href="abs.html">abs</a></li>
-  </ul>
-  <p class="side-h">入力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">入力</summary>
+    <ul class="side-list">
     <li><a href="read_int.html">read_int</a></li>
     <li><a href="read_ints.html">read_ints</a></li>
     <li><a href="read_ints2.html">read_ints2</a></li>
@@ -91,26 +102,34 @@
     <li><a href="read_tokens.html">read_tokens</a></li>
     <li><a href="read_line.html">read_line</a></li>
     <li><a href="read_str.html">read_str</a></li>
-  </ul>
-  <p class="side-h">出力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">出力</summary>
+    <ul class="side-list">
     <li><a href="print_int.html">print_int</a></li>
     <li><a href="print_str.html">print_str</a></li>
     <li><a href="print_yn.html">print_yn</a></li>
-  </ul>
-  <p class="side-h">引数とファイル</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">引数とファイル</summary>
+    <ul class="side-list">
     <li><a href="filedata.html">FileData</a></li>
     <li><a href="args.html">args</a></li>
     <li><a href="read_file.html">read_file</a></li>
     <li><a href="write_file.html">write_file</a></li>
-  </ul>
-  <p class="side-h">文字</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">文字</summary>
+    <ul class="side-list">
     <li><a href="chr.html">chr</a></li>
-  </ul>
-  <p class="side-h">初期値ファクトリ</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">初期値ファクトリ</summary>
+    <ul class="side-list">
     <li><a href="zero_mint99.html">zero_mint99</a></li>
     <li><a href="zero_mint17.html">zero_mint17</a></li>
     <li><a href="zero_frac.html">zero_frac</a></li>
@@ -122,9 +141,11 @@
     <li><a href="zero_array.html">zero_array</a></li>
     <li><a href="zero_inf.html">zero_inf</a></li>
     <li><a href="zero_float.html">zero_float</a></li>
-  </ul>
-  <p class="side-h">ドキュメント</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">ドキュメント</summary>
+    <ul class="side-list">
     <li><a href="../index.html">概要</a></li>
     <li><a href="../guide.html">言語ツアー</a></li>
     <li><a href="../reference.html">リファレンス</a></li>
@@ -133,10 +154,11 @@
     <li><a href="../sugar.html">糖衣集</a></li>
     <li><a href="../method-chain.html">チェーン集</a></li>
     <li><a href="../editor.html">エディタ連携</a></li>
-  </ul>
+    </ul>
+  </details>
 </aside>
 <main class="main">
-<p class="eyebrow">ライブラリ — クラス</p>
+<p class="eyebrow"><a href="index.html">ライブラリ</a> — <a href="index.html#search-基本の型">基本の型</a> — クラス</p>
 <h1 class="page" id="search-int">int</h1>
 <p class="lede">64ビット符号つき整数</p>
 <p class="see">言語仕様: <a href="../reference.html#search-int">リファレンス §09 int</a></p>
@@ -148,7 +170,7 @@
 <h2 id="search-演算">演算</h2>
 <table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr><td><code>a + b / a - b / a * b</code></td><td>加減乗（<code>__add__</code> / <code>__sub__</code> / <code>__mul__</code>）</td></tr>
+  <tr><td><code>a + b</code><br><code>a - b</code><br><code>a * b</code></td><td>加減乗（<code>__add__</code> / <code>__sub__</code> / <code>__mul__</code>）</td></tr>
   <tr id="m-div"><td><code>a / b</code></td><td>床除算（Python 式）。<code>-7 / 2</code> は <code>-4</code>（<code>__div__</code>）</td></tr>
   <tr id="m-mod"><td><code>a % b</code></td><td>床除算に合わせた剰余。<code>-7 % 2</code> は <code>1</code>（<code>__mod__</code>）</td></tr>
   <tr id="m-eq"><td><code>a == b ほか</code></td><td>比較（<code>__eq__</code> / <code>__ne__</code> / <code>__lt__</code> / <code>__le__</code>）。<code>bool</code> との比較もできます。<code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて解決される</td></tr>
@@ -160,7 +182,7 @@
 <table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-popcount"><td><code>popcount</code></td><td>立っている bit の数。プロパティ（<code>x.popcount</code> とも <code>x.popcount()</code> とも書ける）。<code>0</code> なら 0、<code>-1</code> なら 64。命令 <code>popcnt</code></td></tr>
-  <tr id="m-bit"><td><code>bit(i: int) -&gt; bool</code></td><td>下から <code>i</code> 番目（0 始まり）の bit が立っているか。<code>(x &gt;&gt; i &amp; 1) == 1</code> と同じ（シフトの規則に従い、<code>i</code> が負なら実行時エラー（提出モードでは未定義）、64 以上なら符号の bit。呼び出しにはならず、その式に展開される）</td></tr>
+  <tr id="m-bit"><td><code>bit(i: int) -&gt; bool</code></td><td>下から <code>i</code> 番目（0 始まり）の bit が立っているか<details class="row-detail"><summary></summary><code>(x &gt;&gt; i &amp; 1) == 1</code> と同じ（シフトの規則に従い、<code>i</code> が負なら実行時エラー（提出モードでは未定義）、64 以上なら符号の bit。呼び出しにはならず、その式に展開される）</details></td></tr>
   <tr id="m-ctz"><td><code>ctz</code></td><td>最下位の立っている bit の位置（0 始まり）。<b>0 のときは 64</b>。プロパティ。命令 <code>bsf</code>（0 の場合分けは <code>cmovz</code>）</td></tr>
   <tr id="m-bools"><td><code>bools(n: int) -&gt; [bool]</code></td><td>下位 <code>n</code> 個の bit を 0 番目から並べた長さ <code>n</code> の <code>[bool]</code>。配列を作る。<code>n</code> が 0 以下なら空配列</td></tr>
   <tr id="m-bits"><td><code>bits</code></td><td>立っている bit の位置を昇順に並べた <code>[int]</code>（プロパティ）。<code>for i in mask.bits:</code> と書くと配列を作らず、立っている bit だけを回る（下記）</td></tr>
@@ -212,11 +234,20 @@ print("")</pre>
 0 1 2 3 8 9 10 11 </pre>
 </figure>
 <h2 id="search-進数変換">進数変換</h2>
+<nav class="method-index" aria-label="メソッドの一覧">
+  <p><a class="mi-group" href="#g-桁の配列">桁の配列</a> <span><a href="#m-digits"><code>digits</code></a> <a href="#m-digits_len"><code>digits(b, len)</code></a></span></p>
+  <p><a class="mi-group" href="#g-文字列">文字列</a> <span><a href="#m-to_base"><code>to_base</code></a></span></p>
+</nav>
+<h3 id="g-桁の配列">桁の配列</h3>
 <table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr id="m-digits"><td><code>digits(b: int) -&gt; [int]</code></td><td>非負の整数を <code>b</code> 進法（<code>b &gt;= 2</code>）の桁の配列にする。<b>上位の桁が先頭</b>で、<code>0.digits(b)</code> は <code>[0]</code>。<code>b &lt; 2</code> と負の整数は実行時エラー</td></tr>
-  <tr><td><code>digits(b: int, len: int) -&gt; [int]</code></td><td>長さが <code>len</code> になるまで先頭を 0 で埋める。<code>len</code> は最小の長さで、桁数が <code>len</code> より多いときは切り捨てずに全桁を返す（<code>len</code> が 0 以下なら <code>digits(b)</code> と同じ）</td></tr>
-  <tr id="m-to_base"><td><code>to_base(b: int) -&gt; str</code></td><td><code>b</code> 進法（2 以上 36 以下）の文字列にする。10 以上の桁は小文字の <code>a</code>-<code>z</code>、負の数は先頭に <code>-</code>、0 は <code>"0"</code>。範囲外の <code>b</code> は実行時エラー。負の数のリテラルは <code>(-255).to_base(16)</code> のように括弧で囲む</td></tr>
+  <tr id="m-digits"><td><code>digits(b: int) -&gt; [int]</code></td><td>非負の整数を <code>b</code> 進法（<code>b &gt;= 2</code>）の桁の配列にする<details class="row-detail"><summary></summary><b>上位の桁が先頭</b>で、<code>0.digits(b)</code> は <code>[0]</code>。<code>b &lt; 2</code> と負の整数は実行時エラー</details></td></tr>
+  <tr id="m-digits_len"><td><code>digits(b: int, len: int) -&gt; [int]</code></td><td>長さが <code>len</code> になるまで先頭を 0 で埋める。<code>len</code> は最小の長さで、桁数が <code>len</code> より多いときは切り捨てずに全桁を返す（<code>len</code> が 0 以下なら <code>digits(b)</code> と同じ）</td></tr>
+</table>
+<h3 id="g-文字列">文字列</h3>
+<table class="methods">
+  <tr><th>シグネチャ</th><th>内容</th></tr>
+  <tr id="m-to_base"><td><code>to_base(b: int) -&gt; str</code></td><td><code>b</code> 進法（2 以上 36 以下）の文字列にする<details class="row-detail"><summary></summary>10 以上の桁は小文字の <code>a</code>-<code>z</code>、負の数は先頭に <code>-</code>、0 は <code>"0"</code>。範囲外の <code>b</code> は実行時エラー。負の数のリテラルは <code>(-255).to_base(16)</code> のように括弧で囲む</details></td></tr>
 </table>
 <p>逆向きは <a href="array.html#m-from_digits">[int].from_digits(b)</a> と <a href="str.html#m-from_base">str.from_base(b)</a> です。</p>
 <figure class="code">

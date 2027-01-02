@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from docs_layout import NAV, header_links, side_links  # noqa: E402
 from gen_docs_search import build as build_search  # noqa: E402
 from gen_docs_search import read_page  # noqa: E402
-from lib_docs_data import GROUPS, PAGES, REFERENCE  # noqa: E402
+from lib_docs_data import GROUPS, PAGES, PURPOSES, REFERENCE  # noqa: E402
 
 LIB_DIR = ROOT / "docs" / "lib"
 FOOTER = """<footer>
@@ -58,11 +58,37 @@ BLOCK_KINDS = {"h2", "h3", "p", "note", "ul", "table", "methods", "example", "fi
 
 
 def iter_blocks(blocks):
-    """細則の中も含めて、全ブロックを出てくる順に返す。"""
+    """細則やメソッド表の分類の中も含めて、全ブロックを出てくる順に返す。"""
     for block in blocks:
         yield block
         if block[0] == "fine":
             yield from iter_blocks(block[2])
+        elif block[0] == "methods" and len(block) > 2:
+            for group in block[2]:
+                yield from iter_blocks(group[2] if len(group) > 2 else [])
+
+
+def slugify(text):
+    """見出しの文字列から id を作る（gen_docs_search と同じ規則）。"""
+    return re.sub(r"[^\w-]+", "-", text.lower()).strip("-")
+
+
+def check_method_groups(slug, rows, groups):
+    """分類に、表の全行がちょうど1回ずつ現れることを確かめる。"""
+    anchors = [row[2] if len(row) > 2 else None for row in rows]
+    if None in anchors:
+        return [f"[{slug}] 分類するメソッド表は、全行にメソッドアンカーが要ります"]
+    listed = [key if isinstance(key, str) else key[0] for group in groups for key in group[1]]
+    errors = []
+    for key in sorted(set(listed)):
+        if key not in anchors:
+            errors.append(f"[{slug}] 分類に表に無いメソッドがあります: {key}")
+        elif listed.count(key) > 1:
+            errors.append(f"[{slug}] 分類に同じメソッドが2回あります: {key}")
+    for key in anchors:
+        if key not in listed:
+            errors.append(f"[{slug}] どの分類にも入っていないメソッドがあります: {key}")
+    return errors
 
 
 def validate_data():
@@ -100,6 +126,8 @@ def validate_data():
                         if entry[2] in anchors:
                             errors.append(f"[{slug}] メソッドアンカーが重複しています: {entry[2]}")
                         anchors.add(entry[2])
+                if len(block) > 2:
+                    errors += check_method_groups(slug, block[1], block[2])
             if block[0] == "example":
                 ex = block[1]
                 if "code" not in ex or "stdout" not in ex:
@@ -114,6 +142,11 @@ def validate_data():
     for slug in REFERENCE:
         if slug not in slugs:
             errors.append(f"REFERENCE のページがありません: {slug}")
+    for label, links in PURPOSES:
+        for _, href in links:
+            target = href.partition("#")[0].removesuffix(".html")
+            if target not in slugs:
+                errors.append(f"PURPOSES「{label}」の参照先がありません: {href}")
     return errors
 
 
@@ -195,24 +228,33 @@ def head(title):
 </header>"""
 
 
+def side_group(title, items, opened):
+    """目次の1グループ。見出しを押すと開閉する（スクリプトが無くても動く）。"""
+    state = " open" if opened else ""
+    return [f'  <details class="side-group"{state}>',
+            f'    <summary class="side-h">{esc(title)}</summary>',
+            '    <ul class="side-list">',
+            *items,
+            '    </ul>',
+            '  </details>']
+
+
 def sidebar(current_slug):
+    """今のページがあるグループだけを開いた目次。"""
     parts = ['<aside class="side">']
     for group in GROUPS:
         members = [p for p in PAGES if p["group"] == group]
         if not members:
             continue
-        parts.append(f'  <p class="side-h">{esc(group)}</p>')
-        parts.append('  <ul class="side-list">')
+        items = []
         for p in members:
             here = ' class="here"' if p["slug"] == current_slug else ""
-            parts.append(
+            items.append(
                 f'    <li><a href="{p["slug"]}.html"{here}>{esc(p["name"])}</a></li>')
-        parts.append('  </ul>')
-    parts.append('  <p class="side-h">ドキュメント</p>')
-    parts.append('  <ul class="side-list">')
+        parts += side_group(group, items, any(p["slug"] == current_slug for p in members))
     # ライブラリの中なので、ライブラリ目次への項目は並べない
-    parts += side_links([page for page in NAV if page[0] != "lib/index.html"], base="lib/")
-    parts.append('  </ul>')
+    links = side_links([page for page in NAV if page[0] != "lib/index.html"], base="lib/")
+    parts += side_group("ドキュメント", links, False)
     parts.append('</aside>')
     return "\n".join(parts)
 
@@ -251,6 +293,57 @@ def render_example(ex):
     return "\n".join(out)
 
 
+def signature_parts(signature):
+    """"min() -> T / max() -> T" のように並べた署名を、1つずつに分ける。"""
+    parts = signature.split(" / ")
+    # "a / b" は割り算の式なので分けない
+    return [signature] if any(len(part) == 1 for part in parts) else parts
+
+
+def method_table(rows):
+    trs = []
+    for entry in rows:
+        sig, desc = entry[0], entry[1]
+        anchor = entry[2] if len(entry) > 2 else None
+        idattr = f' id="m-{anchor}"' if anchor else ""
+        codes = "<br>".join(f"<code>{esc(part)}</code>" for part in signature_parts(sig))
+        # 4つ目があれば、要約の下に折りたたむ。見出し語「細則」は CSS で出す
+        if len(entry) > 3:
+            desc += f'<details class="row-detail"><summary></summary>{entry[3]}</details>'
+        trs.append(f'  <tr{idattr}><td>{codes}</td><td>{desc}</td></tr>')
+    return ('<table class="methods">\n  <tr><th>シグネチャ</th><th>内容</th></tr>\n'
+            + "\n".join(trs) + '\n</table>')
+
+
+def chip_label(signature):
+    """一覧に並べる短い名前。呼び出しはメソッド名、式はそのまま。"""
+    first = signature_parts(signature)[0]
+    call = re.match(r"([A-Za-z_]\w*)(?:<[^()]*>)?\(", first)
+    return call[1] if call else first
+
+
+def method_groups(rows, groups):
+    """分類ごとの名前の一覧（各行へのリンク）と、分類ごとの表を並べる。"""
+    by_anchor = {row[2]: row for row in rows}
+    index = ['<nav class="method-index" aria-label="メソッドの一覧">']
+    body = []
+    for group in groups:
+        title, keys = group[0], group[1]
+        group_id = f"g-{slugify(title)}"
+        links, members = [], []
+        for key in keys:
+            anchor, label = (key, chip_label(by_anchor[key][0])) if isinstance(key, str) else key
+            links.append(f'<a href="#m-{anchor}"><code>{esc(label)}</code></a>')
+            members.append(by_anchor[anchor])
+        index.append(f'  <p><a class="mi-group" href="#{group_id}">{title}</a>'
+                     f' <span>{" ".join(links)}</span></p>')
+        body.append(f'<h3 id="{group_id}">{title}</h3>')
+        body.append(method_table(members))
+        body += [render_block(b) for b in (group[2] if len(group) > 2 else [])]
+    index.append('</nav>')
+    return "\n".join(index + body)
+
+
 def render_block(block):
     kind = block[0]
     if kind == "h2":
@@ -278,14 +371,7 @@ def render_block(block):
             trs.append(f'  <tr>{tds}</tr>')
         return f'<table>\n  <tr>{th}</tr>\n' + "\n".join(trs) + '\n</table>'
     if kind == "methods":
-        trs = []
-        for entry in block[1]:
-            sig, desc = entry[0], entry[1]
-            anchor = entry[2] if len(entry) > 2 else None
-            idattr = f' id="m-{anchor}"' if anchor else ""
-            trs.append(f'  <tr{idattr}><td><code>{esc(sig)}</code></td><td>{desc}</td></tr>')
-        return ('<table class="methods">\n  <tr><th>シグネチャ</th><th>内容</th></tr>\n'
-                + "\n".join(trs) + '\n</table>')
+        return method_groups(block[1], block[2]) if len(block) > 2 else method_table(block[1])
     if kind == "example":
         return render_example(block[1])
     raise ValueError(f"unknown block kind: {kind}")
@@ -293,10 +379,14 @@ def render_block(block):
 
 def render_page(page):
     parts = [head(f'{page["name"]} — spell ライブラリ')]
-    parts.append('<div class="layout">')
+    parts.append('<div class="layout lib-layout">')
     parts.append(sidebar(page["slug"]))
     parts.append('<main class="main">')
-    parts.append(f'<p class="eyebrow">ライブラリ — {esc(page["kind"])}</p>')
+    crumbs = ['<a href="index.html">ライブラリ</a>',
+              f'<a href="index.html#search-{slugify(page["group"])}">{esc(page["group"])}</a>']
+    if page["kind"] != page["group"]:
+        crumbs.append(esc(page["kind"]))
+    parts.append(f'<p class="eyebrow">{" — ".join(crumbs)}</p>')
     parts.append(f'<h1 class="page">{esc(page["name"])}</h1>')
     parts.append(f'<p class="lede">{esc(page["summary"])}</p>')
     if page["slug"] in REFERENCE:
@@ -337,7 +427,7 @@ def render_page(page):
 
 def render_index():
     parts = [head('ライブラリ — spell')]
-    parts.append('<div class="layout">')
+    parts.append('<div class="layout lib-layout">')
     parts.append(sidebar(None))
     parts.append('<main class="main">')
     parts.append('<p class="eyebrow">ライブラリ</p>')
@@ -345,12 +435,18 @@ def render_index():
     parts.append('<p class="lede">'
                  '起動時に読み込まれる prelude が用意する型と関数、およびコンパイラ組み込みの'
                  '一覧です。項目ごとに個別ページがあり、使い方と実行確認済みの例を載せています。</p>')
+    parts.append('<h2 id="purpose">目的から引く</h2>')
+    parts.append('<table class="purpose">\n  <tr><th>したいこと</th><th>見るもの</th></tr>')
+    for label, links in PURPOSES:
+        anchors = " ".join(f'<a href="{href}"><code>{esc(name)}</code></a>' for name, href in links)
+        parts.append(f'  <tr><td>{label}</td><td>{anchors}</td></tr>')
+    parts.append('</table>')
     for group in GROUPS:
         members = [p for p in PAGES if p["group"] == group]
         if not members:
             continue
-        parts.append(f'<h2>{esc(group)}</h2>')
-        parts.append('<div class="toc">')
+        parts.append(f'<h2 id="search-{slugify(group)}">{esc(group)}</h2>')
+        parts.append('<div class="toc lib-toc">')
         for p in members:
             parts.append(f'  <a href="{p["slug"]}.html">')
             parts.append(f'    <span class="tt">{esc(p["name"])}</span>')

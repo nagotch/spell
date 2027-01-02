@@ -29,10 +29,11 @@
     <a href="https://github.com/nagotch/spell">GitHub</a>
   </nav>
 </header>
-<div class="layout">
+<div class="layout lib-layout">
 <aside class="side">
-  <p class="side-h">基本の型</p>
-  <ul class="side-list">
+  <details class="side-group">
+    <summary class="side-h">基本の型</summary>
+    <ul class="side-list">
     <li><a href="str.html">str</a></li>
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
@@ -42,9 +43,11 @@
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
     <li><a href="option.html">Option&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">コレクション</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">コレクション</summary>
+    <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
@@ -56,33 +59,41 @@
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
-  </ul>
-  <p class="side-h">座標と範囲</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group" open>
+    <summary class="side-h">座標と範囲</summary>
+    <ul class="side-list">
     <li><a href="pos2.html" class="here">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
     <li><a href="iota.html">iota</a></li>
     <li><a href="dir4.html">DIR4 / DIR8</a></li>
-  </ul>
-  <p class="side-h">数学と探索</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">数学と探索</summary>
+    <ul class="side-list">
     <li><a href="perms.html">perms</a></li>
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
-  </ul>
-  <p class="side-h">組み込み</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">組み込み</summary>
+    <ul class="side-list">
     <li><a href="print.html">print</a></li>
     <li><a href="eprint.html">eprint</a></li>
     <li><a href="exit.html">exit</a></li>
     <li><a href="min.html">min</a></li>
     <li><a href="max.html">max</a></li>
     <li><a href="abs.html">abs</a></li>
-  </ul>
-  <p class="side-h">入力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">入力</summary>
+    <ul class="side-list">
     <li><a href="read_int.html">read_int</a></li>
     <li><a href="read_ints.html">read_ints</a></li>
     <li><a href="read_ints2.html">read_ints2</a></li>
@@ -91,26 +102,34 @@
     <li><a href="read_tokens.html">read_tokens</a></li>
     <li><a href="read_line.html">read_line</a></li>
     <li><a href="read_str.html">read_str</a></li>
-  </ul>
-  <p class="side-h">出力</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">出力</summary>
+    <ul class="side-list">
     <li><a href="print_int.html">print_int</a></li>
     <li><a href="print_str.html">print_str</a></li>
     <li><a href="print_yn.html">print_yn</a></li>
-  </ul>
-  <p class="side-h">引数とファイル</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">引数とファイル</summary>
+    <ul class="side-list">
     <li><a href="filedata.html">FileData</a></li>
     <li><a href="args.html">args</a></li>
     <li><a href="read_file.html">read_file</a></li>
     <li><a href="write_file.html">write_file</a></li>
-  </ul>
-  <p class="side-h">文字</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">文字</summary>
+    <ul class="side-list">
     <li><a href="chr.html">chr</a></li>
-  </ul>
-  <p class="side-h">初期値ファクトリ</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">初期値ファクトリ</summary>
+    <ul class="side-list">
     <li><a href="zero_mint99.html">zero_mint99</a></li>
     <li><a href="zero_mint17.html">zero_mint17</a></li>
     <li><a href="zero_frac.html">zero_frac</a></li>
@@ -122,9 +141,11 @@
     <li><a href="zero_array.html">zero_array</a></li>
     <li><a href="zero_inf.html">zero_inf</a></li>
     <li><a href="zero_float.html">zero_float</a></li>
-  </ul>
-  <p class="side-h">ドキュメント</p>
-  <ul class="side-list">
+    </ul>
+  </details>
+  <details class="side-group">
+    <summary class="side-h">ドキュメント</summary>
+    <ul class="side-list">
     <li><a href="../index.html">概要</a></li>
     <li><a href="../guide.html">言語ツアー</a></li>
     <li><a href="../reference.html">リファレンス</a></li>
@@ -133,10 +154,11 @@
     <li><a href="../sugar.html">糖衣集</a></li>
     <li><a href="../method-chain.html">チェーン集</a></li>
     <li><a href="../editor.html">エディタ連携</a></li>
-  </ul>
+    </ul>
+  </details>
 </aside>
 <main class="main">
-<p class="eyebrow">ライブラリ — クラス</p>
+<p class="eyebrow"><a href="index.html">ライブラリ</a> — <a href="index.html#search-座標と範囲">座標と範囲</a> — クラス</p>
 <h1 class="page" id="search-pos2">Pos2</h1>
 <p class="lede">二次元座標。リテラル {1, 2} が作る</p>
 <p class="see">言語仕様: <a href="../reference.html#search-pos2-pos3-座標">リファレンス §11 座標</a></p>
@@ -156,12 +178,12 @@ type Pos2 = Pos&lt;2&gt;</pre>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr id="m-add"><td><code>p + q / p - q</code></td><td>要素ごとの加減（<code>__add__</code> / <code>__sub__</code>）</td></tr>
+  <tr id="m-add"><td><code>p + q</code><br><code>p - q</code></td><td>要素ごとの加減（<code>__add__</code> / <code>__sub__</code>）</td></tr>
   <tr id="m-mul"><td><code>p * n</code></td><td><code>int</code> とのスカラー倍（<code>__mul__</code>）</td></tr>
-  <tr id="m-eq"><td><code>p == q / p != q</code></td><td>要素ごとの等価性</td></tr>
-  <tr id="m-lt"><td><code>p &lt; q / p &lt;= q</code></td><td>辞書順（x、次に y の順で比較）</td></tr>
-  <tr id="m-dist2"><td><code>dist2(o: Pos2) -&gt; int / dist2() -&gt; int</code></td><td><code>o</code> との（引数なしは原点との）ユークリッド距離の2乗</td></tr>
-  <tr id="m-manhattan"><td><code>manhattan(o: Pos2) -&gt; int / manhattan() -&gt; int</code></td><td><code>o</code> との（引数なしは原点との）マンハッタン距離（成分の差の絶対値の和）</td></tr>
+  <tr id="m-eq"><td><code>p == q</code><br><code>p != q</code></td><td>要素ごとの等価性</td></tr>
+  <tr id="m-lt"><td><code>p &lt; q</code><br><code>p &lt;= q</code></td><td>辞書順（x、次に y の順で比較）</td></tr>
+  <tr id="m-dist2"><td><code>dist2(o: Pos2) -&gt; int</code><br><code>dist2() -&gt; int</code></td><td><code>o</code> との（引数なしは原点との）ユークリッド距離の2乗</td></tr>
+  <tr id="m-manhattan"><td><code>manhattan(o: Pos2) -&gt; int</code><br><code>manhattan() -&gt; int</code></td><td><code>o</code> との（引数なしは原点との）マンハッタン距離（成分の差の絶対値の和）</td></tr>
   <tr id="m-getitem"><td><code>p[i]</code></td><td>成分の読み取り。<code>p[0]</code> が x、<code>p[1]</code> が y。範囲外は検査されない（0 以外の添え字はすべて <code>y</code>）</td></tr>
   <tr id="m-hash"><td><code>__hash__()</code></td><td>成分からのハッシュ。<code>Dict</code> のキーに使える</td></tr>
   <tr id="m-str"><td><code>__str__()</code></td><td>空白区切り（<code>"1 2"</code> の形）</td></tr>

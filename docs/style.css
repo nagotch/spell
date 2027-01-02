@@ -461,6 +461,9 @@ table.quick td:first-child { width: 42%; }
   text-decoration: none;
 }
 
+/* 目的別の見出しの下に置くときは、見出しとの間を詰める */
+h3 + .toc { margin-top: 0; }
+
 .toc a:hover { color: var(--accent); }
 
 .toc .tno {
@@ -784,4 +787,84 @@ a.anchor::after { content: "#"; font-family: "IBM Plex Mono", monospace; font-we
   .side.js.open .side-filter { position: static; }
   .side-toggle::after { content: " ▾"; color: var(--ink-2); }
   .side.open .side-toggle::after { content: " ▴"; }
+}
+
+/* ---------- ライブラリ（tools/gen_lib_docs.py の生成物） ---------- */
+
+.eyebrow a { color: inherit; text-decoration: none; }
+.eyebrow a:hover { text-decoration: underline; }
+
+/* 目次のグループ。今のページがあるグループだけを開いて生成する */
+.side-group { margin: 0; }
+.side-group[open] { margin-bottom: 12px; }
+
+.side-group > summary.side-h {
+  margin: 0;
+  padding: 5px 0;
+  list-style: none;
+  letter-spacing: 0.18em;
+  cursor: pointer;
+}
+
+.side-group > summary::-webkit-details-marker { display: none; }
+.side-group > summary::before { content: "▸"; display: inline-block; width: 1.4em; letter-spacing: 0; }
+.side-group[open] > summary::before { content: "▾"; }
+.side-group[open] > summary, .side-group > summary:hover { color: var(--accent); }
+
+/* メソッドの一覧（分類ごとに1行） */
+.method-index {
+  margin: 0 0 28px;
+  padding: 8px 14px;
+  border: 1px solid var(--rule);
+  font-size: 14px;
+}
+
+.method-index p {
+  display: grid;
+  grid-template-columns: 11em minmax(0, 1fr);
+  gap: 0 12px;
+  margin: 0;
+  padding: 3px 0;
+  line-height: 2;
+}
+
+.method-index span { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; }
+.method-index a { text-decoration: none; }
+.method-index .mi-group { font-weight: 700; color: var(--ink-2); }
+.method-index a:hover, .method-index a:hover code { color: var(--accent); }
+
+/* 一覧や検索から飛んだ行を目立たせる */
+table.methods tr:target td { background: var(--danger-bg); }
+table.methods tr:target td:first-child { padding-left: 8px; box-shadow: inset 3px 0 0 var(--accent); }
+
+details.row-detail { margin-top: 2px; font-size: 14.5px; color: var(--ink-2); }
+details.row-detail > summary { width: fit-content; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+details.row-detail > summary::after { content: "細則"; }
+
+/* ライブラリ目次 */
+table.purpose td:first-child { width: 36%; }
+table.purpose a { display: inline-block; margin-right: 8px; text-decoration: none; }
+
+.toc.lib-toc { margin-top: 0; }
+.toc.lib-toc a { gap: 16px; padding: 5px 2px; }
+.toc.lib-toc .tt { width: 10.5em; font-family: "IBM Plex Mono", monospace; font-weight: 600; font-size: 14.5px; }
+.toc.lib-toc .td { min-width: 0; line-height: 1.6; }
+
+@media (max-width: 640px) {
+  .method-index p { display: block; }
+  table.purpose td:first-child { width: 100%; font-weight: 700; }
+  .toc.lib-toc a { gap: 0 14px; }
+  .toc.lib-toc .tt { width: auto; }
+}
+
+/* 狭い画面では「目次」の行を上端に残す。開いた目次は本文に重ねて、本文を動かさない */
+@media (max-width: 1023px) {
+  .lib-layout > .side.js { position: sticky; top: 0; z-index: 5; background: var(--paper); }
+  .lib-layout > .side.js.open { height: 70vh; margin-bottom: calc(2.8em - 70vh); }
+  .lib-layout > .side.js .side-toggle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .lib-layout :is(h2, h3, h4, tr[id]) { scroll-margin-top: 60px; }
+}
+
+@media (min-width: 641px) and (max-width: 1023px) {
+  .lib-layout th { top: 40px; }
 }
