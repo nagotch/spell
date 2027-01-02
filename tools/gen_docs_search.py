@@ -156,33 +156,6 @@ def read_page(path, source):
     return source, page.entries
 
 
-def markdown_entries(path):
-    """Link to the section lines in the GitHub-hosted Markdown source."""
-    relative_path = path.relative_to(DOCS).as_posix()
-    url = f"https://github.com/nagotch/spell/blob/main/docs/{relative_path}"
-    title = path.stem
-    start, heading, lines, fence = 1, "", [], ""
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
-        if marker:
-            run = marker[1]
-            if not fence:
-                fence = run
-            elif run[0] == fence[0] and len(run) >= len(fence):
-                fence = ""
-        match = re.match(r"^#{1,6}\s+(.+)", line) if not fence else None
-        if match:
-            if compact(" ".join(lines)):
-                yield [f"{url}#L{start}", title, heading, compact(" ".join(lines))]
-            start, heading, lines = number, match[1].replace("`", ""), []
-            if line.startswith("# "):
-                title = heading
-        else:
-            lines.append(line)
-    if lines:
-        yield [f"{url}#L{start}", title, heading, compact(" ".join(lines))]
-
-
 def build(check=False):
     stale = []
     entries = []
@@ -195,6 +168,7 @@ def build(check=False):
         else:
             path.write_text(content, encoding="utf-8")
 
+    # 索引は利用者向けの HTML だけ。docs/*.md は内部メモ（設計・改修の記録）なので入れない
     aliases = {f'lib/{page["slug"]}.html': page.get("keywords", []) for page in PAGES}
     for path in sorted(DOCS.rglob("*.html")):
         source, records = read_page(path, path.read_text(encoding="utf-8"))
@@ -203,8 +177,6 @@ def build(check=False):
         if keywords and records:
             records[0].append(" ".join(keywords))
         entries.extend(records)
-    for path in sorted(DOCS.rglob("*.md")):
-        entries.extend(markdown_entries(path))
     index = ",\n".join(json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
                       for entry in entries)
     update(DOCS / "search-index.json", "[\n" + index + "\n]\n")

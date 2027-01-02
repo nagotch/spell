@@ -83,10 +83,9 @@
     return (start ? "…" : "") + body.slice(start, end).trim() + (end < body.length ? "…" : "");
   }
 
-  // ページの種類。ライブラリと Markdown は URL で、ほかは title の「 — 」より前で決める
+  // ページの種類。ライブラリは URL で、ほかは title の「 — 」より前で決める
   function kindOf(entry) {
     if (entry.url.startsWith("lib/")) return "ライブラリ";
-    if (entry.url.includes("://")) return "設計メモ";
     if (/^index\.html(#|$)/.test(entry.url)) return "概要";
     return entry.title.split(" — ")[0];
   }
