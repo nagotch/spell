@@ -29,6 +29,8 @@ MEMBERS = [
     ("array", "a = read_ints(3)\na.so‸\n", {"sort", "sorted", "sort_by", "len", "sum", "append"}, {"__add__"}),
     ("str", 's = "abc"\nprint(s.l‸)\n', {"len", "split", "lower"}, {"sorted", "_chars"}),
     ("int", "n = 5\nn.‸\n", {"popcount", "bit", "ctz"}, {"len"}),
+    ("range", "n = 5\n(0..n).‸\n", {"to_array", "rev", "step"}, {"sorted"}),
+    ("range-to-array", "a = (0..3).rev.to_array\na.‸\n", {"sorted", "sorted_by", "len"}, {"step"}),
     ("class", CLASS + "p = P()\np.‸\n", {"x", "norm", "move"}, {"_hidden", "__init__"}),
     ("inside-class", CLASS + "    def peek(ro self) -> int:\n        return self.‸\n",
      {"x", "_hidden", "norm"}, set()),
@@ -100,7 +102,7 @@ later = 2
     ("classes", "class P:\n    x: int\nenum Color: Red | Blue\ntype Id = int\n‸\n",
      {"P", "Color", "Red", "Blue", "Id"}, {"x"}),
 ]
-ALWAYS = {"print", "max", "gcd", "read_ints", "Dict", "Deque", "DSU", "for", "def", "rw", "INF"}
+ALWAYS = {"print", "max", "gcd", "iota", "read_ints", "Dict", "Deque", "DSU", "for", "def", "rw", "INF"}
 
 
 def complete(client, source, encoding, version, trigger=None):

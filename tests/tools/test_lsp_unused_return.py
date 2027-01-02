@@ -130,6 +130,10 @@ WARN = [
     ("a.len", member("len")),
     ("a.min", member("min")),
     ("a.sum(0..2)", member("sum")),
+    ("iota(3)", function("iota")),
+    ("iota(x, y)", function("iota")),
+    ("(0..x).to_array", member("to_array")),
+    ("(0..x).rev.to_array", member("to_array")),
     ("a.sum(_ * 2)", member("sum")),
     ("a.count(1)", member("count")),
     ("d[1].sorted", method("sorted")),
@@ -166,6 +170,7 @@ QUIET = [
     "gr = [[1]]\nclear(gr)", "leave(x)", "node.bump()", "grid.put(0, 5)", "fib(10)", "add(1, 2)",
     "a.map(v => shout(v))", "a.map(v => count_up())", "[a.pop() for _i in 1]",
     "a.sorted.pop()", "_ = a.sorted", "b = a.sorted\nprint(b)", "print(a.sorted)",
+    "_ = iota(3)", "b = (0..3).to_array\nprint(b)", "print(iota(1, 3))",
     "print(double(x), x + 1)", "if a.sorted == a:\n    print(1)", "while x < 0:\n    x += 1",
     "\"コメント代わりの文字列\"", "in", "eprint(\"e\")", "debug(a)", "exit(0)",
 ]

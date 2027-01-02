@@ -37,6 +37,8 @@ CASES = [
     ("comma-in-interpolation", 'def f(s: str, n: int):\n    pass\nf(f"{max(1, 2)}", ‸\n',
      "def f(s: str, n: int)", "n: int"),
     ("std", "x = gcd(4, ‸\n", "def gcd(a: int, b: int) -> int", "b: int"),
+    ("std-iota", "x = iota(‸\n", "def iota(n: int) -> [int]", "n: int"),
+    ("std-iota-range", "x = iota(1, ‸\n", "def iota(l: int, r: int) -> [int]", "r: int"),
     ("std-constructor", "q = Heap<int>(‸\n", "Heap<T>(key: fn(T) -> U)", "key: fn(T) -> U"),
     ("no-parameters", "q = Deque<int>(‸\n", "Deque<T>()", None),
     ("class-without-init", "class Q:\n    x: int\np = Q(‸\n", "Q()", None),

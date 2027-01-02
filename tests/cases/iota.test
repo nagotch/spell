@@ -1,0 +1,323 @@
+# 連番の配列 `iota(n)` / `iota(l, r)` と `Range.to_array`
+
+=== iota-basic
+# rule: R-IOTA
+--- run
+def main():
+    print(iota(5))
+    print(iota(1), iota(0).len, iota(-3).len)
+    print(iota(2, 6))
+    print(iota(-3, 2))
+    print(iota(5, 5).len, iota(5, 2).len, iota(2, -5).len)
+    n = 100000
+    a = iota(n)
+    print(a.len, a[0], a[-1], a.sum)
+    b = iota(-n, n + 1)
+    print(b.len, b[0], b[-1], b.sum)
+    # 端の値でも桁あふれしない
+    hi = 9223372036854775807
+    lo = -hi - 1
+    print(iota(hi - 3, hi))
+    print(iota(lo, lo + 2))
+--- out
+0 1 2 3 4
+0 0 0
+2 3 4 5
+-3 -2 -1 0 1
+0 0 0
+100000 0 99999 4999950000
+200001 -100000 100000 0
+9223372036854775804 9223372036854775805 9223372036854775806
+-9223372036854775808 -9223372036854775807
+
+=== range-to-array
+# rule: R-RANGE-TO-ARRAY
+--- run
+def main():
+    n = 5
+    print((0..n).to_array)
+    print((1..=n).to_array)
+    print((0..n).rev.to_array)
+    print((0..n).to_array().len, (1..=n).rev.to_array())
+    print((0..10).step(2).to_array)
+    print((0..10).step(3).to_array)
+    print((0..10).step(3).rev.to_array)
+    print((0..10).rev.step(3).to_array)
+    print((1..=10).step(4).to_array)
+    print((1..=10).rev.step(4).to_array)
+    print((0..10).step(20).to_array, (0..10).rev.step(20).to_array)
+    print((-3..2).to_array)
+    print((-3..=2).rev.to_array)
+    print((-10..=-1).step(4).rev.to_array)
+    # 空の範囲
+    a = 5
+    b = 2
+    print((a..a).to_array.len, (a..b).to_array.len, (a..=b).to_array.len)
+    print((a..b).rev.to_array.len, (a..=b).rev.step(3).to_array.len, (5..5).to_array.len)
+    print((a..=a).to_array, (a..=a).rev.to_array)
+--- out
+0 1 2 3 4
+1 2 3 4 5
+4 3 2 1 0
+5 5 4 3 2 1
+0 2 4 6 8
+0 3 6 9
+9 6 3 0
+9 6 3 0
+1 5 9
+10 6 2
+0 9
+-3 -2 -1 0 1
+2 1 0 -1 -2 -3
+-1 -5 -9
+0 0 0
+0 0 0
+5 5
+
+=== range-to-array-matches-for
+# rule: R-RANGE-TO-ARRAY
+# for で回る並びと常に一致する。両端の差が int に収まらない範囲も含む
+--- run
+def check(r: Range) -> int:
+    want: [int] = []
+    for x in r:
+        want.append(x)
+    if r.to_array != want:
+        print("差", r.lo, r.hi, r.incl)
+        exit(1)
+    return want.len
+
+def main():
+    total = 0
+    for l in -4..=4:
+        for h in -4..=4:
+            for k in 1..=4:
+                total += check((l..h).step(k))
+                total += check((l..=h).step(k))
+                total += check((l..h).rev.step(k))
+                total += check((l..=h).rev.step(k))
+    print(total)
+    hi = 9223372036854775807
+    lo = -hi - 1
+    print(check((lo..=hi).step(hi)), check((lo..=hi).rev.step(hi)))
+    print(check((lo..hi).step(hi / 2)), check((lo..hi).rev.step(hi / 2)))
+    print(check(lo..lo + 3), check(hi - 2..=hi), check((hi - 2..=hi).rev))
+    print((lo..=hi).step(hi).to_array)
+    print((lo..=hi).rev.step(hi).to_array)
+--- out
+1366
+3 3
+5 5
+3 3 3
+-9223372036854775808 -1 9223372036854775806
+9223372036854775807 0 -9223372036854775807
+
+=== iota-chain-and-value
+# rule: R-IOTA
+--- run
+def keys(ro a: [int]) -> [int]:
+    return iota(a.len).sorted_by(i => a[i])
+
+def main():
+    a = [30, 10, 20]
+    print(keys(a))
+    print((0..6).to_array.sorted_by(x => (x % 3, x)))
+    print(iota(1, 5).map(_ * _), (0..5).rev.to_array.sum)
+    # 受け取った配列は独立した値
+    b = iota(3)
+    c = b
+    c[0] = 9
+    print(b, c)
+    r = 1..4
+    d = r.to_array
+    d.append(100)
+    print(d, r.to_array)
+    # ループ変数への書き込みは配列へ戻る
+    e = iota(4)
+    for x in e:
+        x *= 10
+    print(e)
+    for x in (0..3).to_array:
+        x += 1
+        print(x)
+--- out
+1 2 0
+0 3 1 4 2 5
+1 4 9 16 10
+0 1 2 9 1 2
+1 2 3 100 1 2 3
+0 10 20 30
+1
+2
+3
+
+=== iota-name-as-variable
+# 変数名や別の型の関数としては、利用者が同じ名前を使える
+--- run
+def main():
+    iota = 3
+    print(iota + 1)
+--- out
+4
+
+=== iota-submit-mode
+--- script
+cat > a.sp <<'SP'
+n = in
+print(iota(n))
+print(iota(-2, n))
+print((1..=n).rev.step(2).to_array)
+print(iota(0).len, (n..n).to_array.len)
+SP
+"$SPELL" -o a a.sp
+echo 5 | ./a > actual
+printf '0 1 2 3 4\n-2 -1 0 1 2 3 4\n5 3 1\n0 0\n' > expected
+diff -u expected actual
+
+=== complexity-iota-nested
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 100000)
+for x in iota(n):
+    for j in x:
+        print(j)
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual
+grep '時間 .*【警告】' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 100000)
+for x in (0..n).to_array.sorted_by(-_):
+    for j in (1..=x).rev.step(2).to_array:
+        print(j)
+SP
+"$SPELL_BIN" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual
+grep '時間 .*【警告】' actual
+if grep -F '未推定:' actual; then exit 1; fi
+cat > c.sp <<'SP'
+>> n where(1 <= n <= 100000)
+a = iota(1, n + 1).sorted_by(-_)
+for i in a:
+    for j in iota(i, n):
+        print(j)
+SP
+"$SPELL_BIN" --complexity c.sp > actual
+grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual
+if grep -F '未推定:' actual; then exit 1; fi
+
+=== complexity-iota-lower-bound
+# 下端が負になり得るときは両端の大きさを足す。要素の大きさも下端を含める
+--- script
+cat > a.sp <<'SP'
+>> n m where(1 <= n <= 100000 && 1 <= m <= 100000)
+s = 0
+for i in n:
+    a = iota(-m, 0)
+    s += a[0]
+print(s)
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' actual
+grep '時間 .*【警告】' actual
+cat > b.sp <<'SP'
+>> n m where(1 <= n <= 100000 && 1 <= m <= 100000)
+s = 0
+for i in n:
+    a = (-m..=0).to_array
+    s += a[0]
+print(s)
+SP
+"$SPELL_BIN" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' actual
+grep '時間 .*【警告】' actual
+cat > c.sp <<'SP'
+>> m where(1 <= m <= 100000)
+s = 0
+for x in iota(-m, 1):
+    for j in -x:
+        s += 1
+print(s)
+SP
+"$SPELL_BIN" --complexity c.sp > actual
+grep -F 'O(B(stdin) + m^2) プログラム全体の最悪時間計算量' actual
+grep '時間 .*【警告】' actual
+cat > d.sp <<'SP'
+s = 0
+for x in iota(-1000000000, 5):
+    s += x
+print(s)
+SP
+"$SPELL_BIN" --complexity d.sp > actual
+grep '時間 .*【警告】' actual
+
+=== complexity-iota-unknown-lower
+# 下端の符号が不明な値は、仮定を置かず未推定にする
+--- script
+for make in 'iota(l, r)' '(l..r).to_array'; do
+cat > a.sp <<SP
+>> l r
+a = $make
+for x in a:
+    print(x)
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep -F '未推定: 連番の配列の要素数が不明' actual
+grep -F 'プログラム全体の時間計算量は未推定' actual
+done
+
+=== complexity-iota-size
+# 長さと確保量は定数でも数え、`.sum` やシフトの指数へ引き継ぐ
+--- script
+cat > a.sp <<'SP'
+print(iota(1000000000).len)
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep '時間 .*【警告】' actual
+grep 'メモリ .*【警告】' actual
+cat > b.sp <<'SP'
+print((0..1000000000).to_array.len)
+SP
+"$SPELL_BIN" --complexity b.sp > actual
+grep '時間 .*【警告】' actual
+grep 'メモリ .*【警告】' actual
+cat > c.sp <<'SP'
+for x in iota(999999, 1000000):
+    for y in iota(10):
+        print(x + y)
+for x in iota(5, 5):
+    print(x)
+SP
+"$SPELL_BIN" --complexity c.sp > actual
+grep -F 'O(1) プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+cat > d.sp <<'SP'
+>> n where(1 <= n <= 20)
+a = iota(n)
+s = 0
+for mask in 1 << a.len:
+    s += mask
+print(s)
+SP
+"$SPELL_BIN" --complexity d.sp > actual
+grep -F 'O(B(stdin) + n + 2^n) プログラム全体の最悪時間計算量' actual
+cat > e.sp <<'SP'
+>> n where(1 <= n <= 1000)
+def f(r: Range) -> [int]:
+    return r.to_array
+for i in n:
+    print(f(0..i).len)
+SP
+"$SPELL_BIN" --complexity e.sp > actual
+grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual
+if grep -F '未推定:' actual; then exit 1; fi
+cat > f.sp <<'SP'
+>> n where(1 <= n <= 1000000)
+r = 0..3
+r.hi = n
+for x in r.to_array:
+    print(x)
+SP
+"$SPELL_BIN" --complexity f.sp > actual
+grep -F '未推定:' actual
+
