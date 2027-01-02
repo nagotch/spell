@@ -874,6 +874,8 @@ PAGES = [
             ("SegTree(a: [T], e: T, op: fn(T, T) -> T)", "配列 <code>a</code> の内容で構築する", "init_array"),
             ("set(i: int, x: T)", "位置 <code>i</code> の要素を <code>x</code> に置き換える", "set"),
             ("get(i: int) -> T", "位置 <code>i</code> の要素を返す", "get"),
+            ("t[i]", "<code>get(i)</code> と同じ。O(1)（<code>__getitem__</code>）", "getitem"),
+            ("t[i] = x", "<code>set(i, x)</code> と同じ。O(log n)（<code>__setitem__</code>）", "setitem"),
             ("prod(l: int, r: int) -> T", "半開区間 <code>[l, r)</code> の積 <code>op(a[l], ..., a[r-1])</code>。空区間は <code>e</code>", "prod"),
             ("all_prod() -> T", "全区間の積。プロパティ（<code>t.all_prod</code> とも書ける）", "all_prod"),
             ("max_right(l: int, pred: fn(T) -> bool) -> int", "<code>pred(t.prod(l, r))</code> が真になる最大の <code>r</code>。木の上の二分探索で O(log n)", "max_right"),
@@ -885,6 +887,10 @@ PAGES = [
             "<code>max_right</code> / <code>min_left</code> は <code>pred(e)</code> が真で、区間を伸ばすと真から偽へ一度だけ変わることが前提です",
             "<strong>添字・区間の範囲外アクセスは未定義です</strong>（他のコンテナと同様、検査はしません）。"
             "<code>0 &lt;= l &lt;= r &lt;= len</code> の範囲で使ってください",
+            "<strong>負の添字は使えません</strong>。<code>t[-1]</code> は配列と違って末尾の要素ではなく、"
+            "<code>get</code> / <code>set</code> と同じく内部の節点を指します（エラーにならないことがあります）。末尾は <code>t[t.len - 1]</code> です",
+            "<code>t[i] += x</code>、<code>t[i]++</code>、<code>chmin(t[i], x)</code>、<code>t[i] &lt;-&gt; t[j]</code> は読み出して変更し、"
+            "<code>set</code> で書き戻すので、親の節点も更新されます。読み取り専用の場所（<code>ro self</code> のフィールドや <code>ro</code> 引数の配列の中）では書き込めません",
             "<code>op</code> は結合法則を満たし、<code>e</code> がその単位元であることが前提です"
             "（<code>op(e, x) == op(x, e) == x</code>）。交換法則は不要で、左から右への順序が保たれます",
             "要素型 <code>T</code> が配列の場合、要素は値セマンティクスで複製されます",
@@ -894,6 +900,11 @@ PAGES = [
             "title": "区間和",
             "code": "def add(a: int, b: int) -> int:\n    return a + b\nt = SegTree([3, 1, 4, 1, 5, 9, 2, 6], 0, add)\n<< t.prod(0, 8)\n<< t.prod(2, 5)\nt.set(4, 10)\n<< t.prod(2, 5)\n<< t.all_prod()\n<< t.get(7)",
             "stdout": "31\n10\n15\n36\n6\n",
+        }),
+        ("example", {
+            "title": "添字で読み書きする",
+            "code": "t = SegTree([3, 1, 4, 1, 5], 0, _1 + _2)\n<< t[2]\nt[2] = 10\n<< t.all_prod\nt[0] += 5\nt[1]++\n<< t.prod(0, 2)\n<< chmin(t[4], 2)\n<< t.all_prod",
+            "stdout": "4\n20\n10\ntrue\n23\n",
         }),
         ("example", {
             "title": "区間 min（INT_MAX と INF）",

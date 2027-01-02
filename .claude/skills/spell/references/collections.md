@@ -205,7 +205,8 @@ true false
 true 2 3
 ```
 
-- `SegTree(n または配列, 単位元, 演算)`。区間は半開 `[l, r)`
+- `SegTree(n または配列, 単位元, 演算)`。区間は半開 `[l, r)`。`st[i]` / `st[i] = x` は `get` / `set` と同じで、
+  `st[i] += x` や `chmin(st[i], x)` も書ける。**`st[-1]` は末尾ではない**（負の添字は使えない）
 - `LazySegTree(n または配列, 単位元, 演算, 作用の単位元, mapping(f, x), composition(f, g))`。
   `composition` は g の後に f。区間和を取る区間加算は、要素を `Pos2(和, 長さ)` にする
 - `DSU.merge` は併合して変化があれば true

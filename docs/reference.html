@@ -2359,7 +2359,7 @@ print(y, q.to_array())</pre>
 </p>
 <table>
   <tr><th>型</th><th>内容</th></tr>
-  <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td><code>SegTree(n, e, op)</code> / <code>SegTree(a, e, op)</code> で構築。<code>set(i, x)</code> / <code>get(i)</code> / <code>prod(l, r)</code>（半開区間）/ <code>all_prod</code> / <code>max_right(l, pred)</code> / <code>min_left(r, pred)</code>。点更新と区間積が O(log n)</td></tr>
+  <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td><code>SegTree(n, e, op)</code> / <code>SegTree(a, e, op)</code> で構築。<code>set(i, x)</code> / <code>get(i)</code>（<code>t[i] = x</code> / <code>t[i]</code> とも書ける。負の添字は末尾から数えないので使えない）/ <code>prod(l, r)</code>（半開区間）/ <code>all_prod</code> / <code>max_right(l, pred)</code> / <code>min_left(r, pred)</code>。点更新と区間積が O(log n)</td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>作用の単位元・適用・合成を渡して構築。<code>apply(i, f)</code> / <code>apply(l, r, f)</code> を加えた遅延セグメント木。<code>get</code> / <code>prod</code> は引数経由で呼ぶには <code>rw</code> が必要</td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td><code>DSU(n)</code>。<code>find(x)</code> / <code>merge(x, y)</code>（変化したら真）/ <code>same(x, y)</code> / <code>size(x)</code> / <code>groups()</code>。ほぼ定数時間</td></tr>
 </table>
@@ -2590,7 +2590,7 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
 <ul>
   <li><code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>find_if</code>・<code>scan</code>・<code>min_by</code>・<code>max_by</code>・<code>sum(f)</code> は要素数回、<code>sort_by</code>・<code>sorted_by</code>・<code>sort_with</code>・<code>sorted_with</code> はソートの回数を掛けます。</li>
   <li><code>first_true</code> / <code>last_true</code> は範囲の長さの対数回です。</li>
-  <li><code>SegTree</code> / <code>LazySegTree</code> は構築時に渡した結合・作用・合成の費用を、<code>set</code>・<code>prod</code>・<code>apply</code> などの O(log n) 回に掛けます。結合などの本体が大域の配列の大きさに依存する場合は未推定です。</li>
+  <li><code>SegTree</code> / <code>LazySegTree</code> は構築時に渡した結合・作用・合成の費用を、<code>set</code>・<code>prod</code>・<code>apply</code> などの O(log n) 回に掛けます。<code>SegTree</code> の <code>t[i]</code> は <code>get</code> と同じ O(1)、<code>t[i] = x</code> は <code>set</code> と同じです。結合などの本体が大域の配列の大きさに依存する場合は未推定です。</li>
   <li>変数に入れた関数を渡した場合と、渡した関数が大域や <code>rw</code> の値を書き換える場合は未推定です。</li>
 </ul>
 <p>
