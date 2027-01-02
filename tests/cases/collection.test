@@ -1128,6 +1128,230 @@ def main():
 --- out
 2 1
 
+=== segtree-subscript
+# t[i] / t[i] = x は get / set と同じ。複合代入・chmin・交換も親ノードまで更新する
+--- run
+def main():
+    n = 13
+    a = [(i * 7 + 3) % 11 for i in n]
+    t = SegTree(a, 0, _1 + _2)
+    for k in 400:
+        i = (k * 5 + 2) % n
+        j = (k * 3 + 1) % n
+        x = (k * 17) % 23
+        op = k % 8
+        if op == 0:
+            t[i] = x
+            a[i] = x
+        elif op == 1:
+            t[i] += x
+            a[i] += x
+        elif op == 2:
+            t[i]++
+            a[i]++
+        elif op == 3:
+            t[i]--
+            a[i]--
+        elif op == 4:
+            if chmin(t[i], x) != chmin(a[i], x):
+                print("chmin", k)
+        elif op == 5:
+            if chmax(t[i], x) != chmax(a[i], x):
+                print("chmax", k)
+        elif op == 6:
+            t[i] <-> t[j]
+            a[i] <-> a[j]
+        else:
+            t[i] <=> t[j]
+            a[i] <=> a[j]
+        if t[i] != a[i] or t[i] != t.get(i):
+            print("get", k)
+        l = min(i, j)
+        r = max(i, j) + 1
+        if t.prod(l, r) != a.sum(l..r) or t.all_prod != a.sum:
+            print("prod", k)
+    print([t[i] for i in n] == a, t.all_prod == a.sum)
+--- out
+true true
+
+=== segtree-subscript-element-types
+# inf・mint99・str・配列の要素でも親ノードが更新され、値は独立している
+--- run
+def main():
+    m = SegTree([INF; 4], INF, (a, b) => min(a, b))
+    m[2] = 7
+    chmin(m[1], 9)
+    m[3] = INF
+    print(m[0] == INF, m[1], m[2], m.prod(0, 2), m.all_prod)
+    m[1] -= 5
+    print(m[1], m.all_prod)
+
+    p = SegTree([mint99(1), mint99(2), mint99(3)], mint99(1), (a, b) => a * b)
+    p[0] = mint99(5)
+    p[1] *= 4
+    p[2] += 1
+    p[2]++
+    print(p[0], p[1], p[2], p.prod(0, 2), p.all_prod)
+
+    s = SegTree(["a", "b", "c"], "", _1 + _2)
+    s[1] = "xx"
+    s[2] += "y"
+    x = s[1]
+    s[1] += x
+    print(s.all_prod, x)
+
+    v = SegTree([[1], [2], [3]], [0; 0], _1 + _2)
+    w = [4, 5]
+    v[1] = w
+    w[0] = 100
+    v[2] += [6]
+    v[0] <- 9
+    q = v[1]
+    q <- 100
+    print(v[1], q)
+    print(v.all_prod)
+--- out
+true 9 7 9 7
+4 4
+5 8 5 40 200
+axxxxcy xx
+4 5 4 5 100
+1 9 4 5 3 6
+
+=== segtree-subscript-value
+# 添え字への複合代入・++/-- の値は代入後の値
+--- run
+def main():
+    t = SegTree([1, 2, 3], 0, _1 + _2)
+    y = t[0]++
+    print(y, t[0]--, t[1] += 10, t.all_prod)
+    print([t[i]++ for i in 3], t.all_prod)
+    s = SegTree(["a", "b"], "", _1 + _2)
+    r = (s[0] += "c")
+    print(r, s.all_prod)
+    v = SegTree([[1], [2]], [0; 0], _1 + _2)
+    w = (v[0] += [5])
+    w[0] = 77
+    print(w, v[0], v.all_prod)
+    p = SegTree([mint99(1), mint99(2)], mint99(0), _1 + _2)
+    z = (p[0] += 10)
+    print(z, p.all_prod)
+--- out
+2 1 12 16
+2 13 4 19
+ac acb
+77 5 1 5 1 5 2
+11 13
+
+=== segtree-subscript-shared
+# 添え字を通した書き込みは set と同じく参照先へ届く。フィールドや配列の中でも使える
+--- run
+class Holder:
+    t: SegTree<int>
+    def __init__(self):
+        self.t = SegTree(3, 0, _1 + _2)
+    def add(self, i: int, x: int):
+        self.t[i] += x
+    def first(ro self) -> int:
+        return self.t[0]
+
+def bump(rw t: SegTree<int>):
+    t[0] += 100
+
+def read(ro a: [SegTree<int>]) -> int:
+    return a[0][0] + a[0][1]
+
+def main():
+    h = Holder()
+    h.add(0, 5)
+    h.t[2] = 2
+    print(h.first(), h.t.all_prod)
+    bump(h.t)
+    u = h.t
+    u[1] = 1
+    print(h.t[0], h.t[1], h.t.all_prod)
+    a = [h.t, SegTree(3, 0, _1 + _2)]
+    a[1][0] += 4
+    print(read(a), a[0].all_prod, a[1].all_prod)
+--- out
+5 7
+105 1 108
+106 108 4
+
+=== segtree-subscript-negative-index
+# 負の添え字は get / set と同じ扱い（配列と違い、末尾から数えない）
+--- run
+def main():
+    for n in 1..=8:
+        a = [i + 1 for i in n]
+        t = SegTree(a, 0, _1 + _2)
+        u = SegTree(a, 0, _1 + _2)
+        for i in 1..=n:
+            if t[-i] != t.get(-i):
+                print("get", n, i)
+            t[-i] = 50 + i
+            u.set(-i, 50 + i)
+            if t.all_prod != u.all_prod or t.prod(0, n) != u.prod(0, n):
+                print("set", n, i)
+            for j in n:
+                if t[j] != u.get(j):
+                    print("leaf", n, i, j)
+    print("ok")
+--- out
+ok
+
+=== segtree-subscript-get-out-of-range
+--- runtime-error noeol
+def main() { t = SegTree(2, 0, _1 + _2); print(t[2]); }
+--- message
+添え字が範囲外です
+
+=== segtree-subscript-set-out-of-range
+--- runtime-error noeol
+def main() { t = SegTree(2, 0, _1 + _2); t[2] = 1; }
+--- message
+添え字が範囲外です
+
+=== segtree-subscript-opassign-out-of-range
+--- runtime-error noeol
+def main() { t = SegTree(2, 0, _1 + _2); t[2] += 1; }
+--- message
+添え字が範囲外です
+
+=== segtree-subscript-ro-array
+--- error noeol
+def f(ro a: [SegTree<int>]) { a[0][0] = 1; }
+def main() { f([SegTree(2, 0, _1 + _2)]); }
+--- message
+読み取り専用の引数`a`は書き換えられません
+
+=== segtree-subscript-ro-self
+--- error noeol
+class H:
+    t: SegTree<int>
+    def __init__(self):
+        self.t = SegTree(2, 0, _1 + _2)
+    def f(ro self):
+        self.t[0] += 1
+
+def main():
+    H().f()
+--- message
+読み取り専用の引数`self`は書き換えられません
+
+=== segtree-subscript-unmarked-param
+--- error noeol
+def f(t: SegTree<int>) { t[0] = 1; }
+def main() { f(SegTree(2, 0, _1 + _2)); }
+--- message
+引数`t`の要素は書き換えられません
+
+=== segtree-subscript-index-type
+--- error noeol
+def main() { t = SegTree(2, 0, _1 + _2); print(t["a"]); }
+--- message
+メソッド`__getitem__`の引数には`int`が必要です
+
 === b4-internal-method-not-public
 # 内部用メソッドは __ 始まりに改名されている（旧名は呼べない）
 --- error noeol
