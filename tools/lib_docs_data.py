@@ -333,6 +333,8 @@ PAGES = [
             ("append(v) -> int", "末尾に要素を足し、新しい要素数を返す。コンパイラが処理する組み込み操作"
              "（下の「append と値セマンティクス」参照）", "append"),
             ("a + b", "連結した新しい配列（<code>__add__</code>）", "add"),
+            ("a += b", "<code>b</code> の要素を <code>a</code> の末尾へ足す。結果は <code>a = a + b</code> と同じで、"
+             "ふつうは償却 O(<code>b.len</code>)（下の「配列の += と計算量」参照）", "iadd"),
             ("a * n", "<code>n</code> 回繰り返した新しい配列（<code>__mul__</code>）。要素が配列なら各繰り返しは独立した複製になる", "mul"),
             ("a == b / a != b", "中身の比較（<code>__eq__</code> / <code>__ne__</code>）", "eq"),
             ("a < b / a <= b / a > b / a >= b", "辞書順の比較（<code>__lt__</code> / <code>__le__</code> / <code>__gt__</code> / <code>__ge__</code>）。"
@@ -416,6 +418,21 @@ PAGES = [
               "配列は値なので、append の効果は対象のスロットそのものにだけ及びます。他の変数が同じ配列を持っていることはなく、"
               "引数として渡した先での append も呼び出し元には伝わりません。内部では容量を持ち、容量を超える append では"
               "新しいブロックへ移して対象だけが付け替わります。"),
+        ("h2", "配列の += と計算量"),
+        ("p", "<code>a += b</code> の結果は <code>a = a + b</code> と同じで、<code>b</code> の要素は <code>a</code> の値とは独立です。"
+              "実行時は全体を作り直さず、<code>a</code> の容量を倍々に広げながら末尾へ直接足すので、償却 O(<code>b.len</code>) です"
+              "（要素が配列などの値なら、足す分の深いコピーを含みます）。<code>a</code> には変数、<code>rw</code> 引数、"
+              "<code>g[i]</code>、クラスや value class のフィールド、配列を回るループ変数が書けます。"
+              "<code>a += a</code> のように同じ配列を右辺に書いても、足すのは追記前の要素です。"),
+        ("p", "次の場合は全体を作り直すので O(<code>a.len + b.len</code>) です。"),
+        ("ul", [
+            "右辺の評価が <code>a</code> を書き換えうる（<code>g[0] += f()</code> の <code>f</code> が <code>g</code> を伸ばすなど）",
+            "<code>a</code> を反復している最中（反復は追記前の要素を回ります）",
+            "<code>Dict</code> の値（<code>d[k] += b</code>）",
+            "ループ変数で、本体が反復対象そのものを参照する、<code>return</code> で抜ける、"
+            "またはグローバルや引数の配列を回る本体が自作の関数を呼ぶ（途中の値を観測できるため、各反復で要素へ書き戻します）",
+        ]),
+        ("p", "<code>a = a + b</code> と書いた場合は、常に新しい配列を作ります。"),
         ("p", "条件に配列を書くと「空でなければ真」で判定されます（<code>__bool__</code>）。"
               "配列には <code>__hash__</code> がありますが、書き換え可能なため、辞書のキーにした後で中身を変えると"
               "そのエントリは引けなくなります。"),
@@ -438,6 +455,11 @@ PAGES = [
             "title": "append と値セマンティクス",
             "code": "a = [1, 2, 3]\nr = a.append(4)\n<< a\n<< r\nb = a\na.append(5)\n<< a.len\n<< b.len\ne: [int] = []\nfor i in 20:\n    e.append(i)\n<< e.len",
             "stdout": "1 2 3 4\n4\n5\n4\n20\n",
+        }),
+        ("example", {
+            "title": "配列の += は右辺の要素を末尾へ足す",
+            "code": "a = [[1], [2]]\nb = a\na += a\na[0] += [9]\n<< a\n<< b",
+            "stdout": "1 9\n2\n1\n2\n1\n2\n",
         }),
         ("example", {
             "title": "unique と座標圧縮",

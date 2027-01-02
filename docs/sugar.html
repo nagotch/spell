@@ -675,7 +675,7 @@ print(v, q.len)</pre>
 <h3 id="search-複合代入">複合代入</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
-  <tr><td><code>x += e</code>（<code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> も同様）</td><td><code>x = x + e</code>（演算はダンダーへ展開される）</td></tr>
+  <tr><td><code>x += e</code>（<code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> も同様）</td><td><code>x = x + e</code>（演算はダンダーへ展開される。配列の <code>+=</code> は同じ結果になる末尾への追記）</td></tr>
 </table>
 
 <figure class="code">

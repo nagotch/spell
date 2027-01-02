@@ -550,6 +550,8 @@ print(a)</pre>
 <p>
   代入は式であり、値は代入した値です。複数代入 <code>a, b = 値1, 値2</code> は、値を全部評価してから代入するので、交換がそのまま書けます。
   複合代入 <code>x += e</code> は <code>x = x + e</code> と同じ意味ですが、代入先が添字の場合も添字式は1回だけ評価されます（<code>a[f()] += 5</code> で <code>f</code> が呼ばれるのは1回です）。
+  配列の <code>a += b</code> は、結果は同じまま <code>b</code> の要素を末尾へ足すので、ふつうは償却 O(<code>b.len</code>) です
+  （全体を作り直す場合は<a href="lib/array.html">配列</a>の「配列の += と計算量」を参照）。
 </p>
 <p>
   <strong>分解代入</strong>: 値が1個で代入先が2個以上のとき、その値を分解して配ります。分解できるのは <code>Pos2</code> / <code>Pos3</code>・タプル・配列です（<code>c, u, v = (1, 2, 3)</code>）。
@@ -1827,7 +1829,7 @@ A ab</pre>
   <code>append</code> は prelude のメソッドではなく、コンパイラが処理する組み込み操作です（メソッドでは呼び出し元の変数を付け替えられないため）。
   対象にできるのは、変数・フィールド・配列の要素など、スロットを持つ場所だけです（<code>(a + b).append(x)</code> のような一時値への append はエラー）。
   配列は値なので（§03）、append の効果は対象の変数・フィールド・要素そのものにだけ及びます。他の変数が同じ配列を持っていることはなく、引数として渡した先での append も呼び出し元には伝わりません。
-  内部では容量を持ち、容量を超える append では新しいブロックへ移して対象だけが付け替わります。作りたての配列は容量＝要素数なので、最初の append は必ず付け替えになります。
+  内部では容量を持ち、容量を超える append では新しいブロックへ移して対象だけが付け替わります。作りたての配列は容量＝要素数なので、最初の append は必ず付け替えになります。配列の <code>+=</code> で伸ばした配列は、<code>append</code> で伸ばした場合と同じく余りの容量を持ちます。
 </p>
 <p>
   <strong>添え字の範囲</strong>: 通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から <code>n - 1</code> までです。
@@ -2444,7 +2446,7 @@ for d in DIR4 {
 <table>
   <tr><th>ダンダー</th><th>使われる場所</th><th>備考</th></tr>
   <tr><td><code>__init__(self, ...)</code></td><td>構築 <code>Cls(...)</code></td><td>戻り値の型注釈は書かない。全フィールド初期化の検査対象</td></tr>
-  <tr><td><code>__add__</code> <code>__sub__</code> <code>__mul__</code> <code>__div__</code> <code>__mod__</code></td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code>、複合代入、<code>++</code> / <code>--</code></td><td><code>a += b</code> は <code>a = a.__add__(b)</code>。<code>++</code> は <code>__add__(1)</code></td></tr>
+  <tr><td><code>__add__</code> <code>__sub__</code> <code>__mul__</code> <code>__div__</code> <code>__mod__</code></td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code>、複合代入、<code>++</code> / <code>--</code></td><td><code>a += b</code> は <code>a = a.__add__(b)</code>（配列は同じ結果になる末尾への追記）。<code>++</code> は <code>__add__(1)</code></td></tr>
   <tr><td><code>__pow__</code></td><td><code>**</code>、<code>**=</code></td><td>int 同士の <code>**</code> は組み込みの繰り返し二乗法で計算され、左辺がクラスのときに呼ばれる（<code>mint99</code> / <code>frac</code> は <code>__pow__(n: int)</code>）</td></tr>
   <tr><td><code>__eq__</code> <code>__ne__</code></td><td><code>==</code> <code>!=</code>、<code>Dict</code> のキー照合</td><td><code>__eq__</code> が無いクラスの <code>==</code> は同一性</td></tr>
   <tr><td><code>__contains__(v) -&gt; bool</code></td><td><code>v in obj</code> / <code>v not in obj</code></td><td>所属判定。戻り値は <code>bool</code> でなければならない。配列・<code>str</code>・<code>Dict</code> が実装している</td></tr>
@@ -2636,6 +2638,10 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   <code>s += t</code> は、ループ後の長さを上限に毎回コピーするとして二乗の時間・累積確保量を見積もり、
   <code>蓄積:</code> の行で知らせます。<code>[str]</code> への追加と <code>"".join(parts)</code> は線形です。
   <code>s += s</code> のように増分が蓄積中の値に依存する場合は未推定です。
+</p>
+<p>
+  配列の <code>a += b</code> が末尾への追記になる場合は、<code>b</code> の長さ（要素が配列などの値ならその深いコピー）を
+  償却の費用として数えます。<code>a += a</code> のように足す量が蓄積中の長さに依存するループは未推定です。
 </p>
 
 <h3 id="search-debug-モードと-submit-モード">debug モードと submit モード</h3>
