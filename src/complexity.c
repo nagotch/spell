@@ -2135,6 +2135,12 @@ static const Bound* higher_order(Analysis* a, const Node* n, Operation op, const
     // scan の累積値は呼ぶたびに大きくなり得るので、大きさを渡さない
     const Size* element = named(name, len, "scan") ? NULL : first.element;
     for (int i = 0; i < 2; i++) params[i] = argument_size(element, elem);
+    // `(添え字, 要素)` を受ける形。添え字は配列の長さ未満の非負整数
+    const Type* taken = !compare && !named(name, len, "scan") && f->nparams == 2
+        ? f->param_types[1] : NULL;
+    if (taken && taken->kind == TY_FUNC && taken->func_nparams == 2) {
+        params[0] = (Size){.kind = SCALAR, .bound = size, .nonneg = true};
+    }
     Callback call = callback_call(a, n, arg, params, true);
 
     const Bound* times = size;
