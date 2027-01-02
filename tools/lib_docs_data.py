@@ -2629,3 +2629,77 @@ PAGES = [
     "related": ["dict", "deque", "zero_int", "zero_inf"],
 },
 ]
+
+
+# 各ページから言語仕様へ戻るリンク。slug → (reference.html の id, 表示名)
+_COLLECTIONS = ("s11", "§11 コレクション")
+_INPUT = ("search-入力", "§13 入力")
+_OUTPUT = ("search-出力", "§13 出力")
+_FILES = ("search-コマンドライン引数とファイル", "§13 コマンドライン引数とファイル")
+_ORDERED = ("search-orderedset-orderedmap-昇順に保つ集合と辞書", "§11 OrderedSet / OrderedMap")
+_RANGES = ("search-segtree-lazysegtree-dsu", "§11 SegTree / LazySegTree / DSU")
+_MODINT = ("search-mint99-mint17-frac-剰余と有理数", "§11 剰余と有理数")
+_POS = ("search-pos2-pos3-座標", "§11 座標")
+_MIN_MAX = ("min-max-abs", "§05 min / max / abs")
+
+REFERENCE = {
+    "int": ("search-int", "§09 int"),
+    "bool": ("search-bool", "§09 bool"),
+    "str": ("search-str", "§09 str"),
+    "chr": ("search-str", "§09 str"),
+    "array": ("search-配列-t", "§09 配列"),
+    "range": ("search-range", "§10 Range"),
+    "iota": ("search-連番の配列-to_array-iota", "§10 連番の配列"),
+    "first_true": ("search-二分探索-first_true-last_true", "§10 二分探索"),
+    "dict": ("search-dict-k-v-辞書", "§11 Dict"),
+    "deque": ("search-deque-t-両端キュー", "§11 Deque"),
+    "set": ("search-set-t-集合", "§11 Set"),
+    "orderedset": _ORDERED,
+    "orderedmap": _ORDERED,
+    "heap": ("search-heap-t-優先度付きキュー", "§11 Heap"),
+    "segtree": _RANGES,
+    "lazysegtree": _RANGES,
+    "dsu": _RANGES,
+    "compress": ("search-compress", "§11 座標圧縮"),
+    "modint": _MODINT,
+    "mint99": _MODINT,
+    "mint17": _MODINT,
+    "frac": _MODINT,
+    "filedata": ("search-filedata-read_file-の結果", "§11 FileData"),
+    "pos2": _POS,
+    "pos3": _POS,
+    "dir4": ("search-dir4-dir8-方向定数", "§11 方向定数"),
+    "option": ("enum-match", "§07 enum と match"),
+    "gcd": ("gcd-lcm", "§05 gcd と lcm"),
+    "ceil_div": ("ceil-div", "§05 ceil_div"),
+    "min": _MIN_MAX,
+    "max": _MIN_MAX,
+    "abs": _MIN_MAX,
+    "print": _OUTPUT,
+    "eprint": _OUTPUT,
+    "print_int": _OUTPUT,
+    "print_str": _OUTPUT,
+    "print_yn": _INPUT,
+    "read_int": _INPUT,
+    "read_ints": _INPUT,
+    "read_ints2": _INPUT,
+    "read_ints_dec": _INPUT,
+    "read_token": _INPUT,
+    "read_str": _INPUT,
+    "read_tokens": _INPUT,
+    "read_line": _INPUT,
+    "args": _FILES,
+    "read_file": _FILES,
+    "write_file": _FILES,
+    "exit": _FILES,
+    "zero_int": _COLLECTIONS,
+    "zero_bool": _COLLECTIONS,
+    "zero_str": _COLLECTIONS,
+    "zero_float": ("search-float", "§09 float"),
+    "zero_inf": ("search-inf", "§09 inf"),
+    "zero_pos2": _POS,
+    "zero_pos3": _POS,
+    "zero_mint99": _MODINT,
+    "zero_mint17": _MODINT,
+    "zero_frac": _MODINT,
+}

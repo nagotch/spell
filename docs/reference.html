@@ -1070,6 +1070,7 @@ print(s)</pre>
   <code>main</code> が無ければ、トップレベルの文そのものがプログラムで、終了コードは 0 です。
 </p>
 
+<p class="see">ライブラリ: <a href="lib/min.html"><code>min</code></a>、<a href="lib/max.html"><code>max</code></a>、<a href="lib/abs.html"><code>abs</code></a></p>
 <p id="min-max-abs">
   組み込みの <code>min(a, b, ...)</code> / <code>max(a, b, ...)</code> は可変引数（1個以上、個数の上限なし）で、
   引数のうち最も小さい / 大きい値を返します。引数は全て同じ型で、その型の順序（<code>__lt__</code>）で比べます
@@ -1279,6 +1280,7 @@ print(paths(10, 10))</pre>
 </figure>
 
 <h3 id="gcd-lcm">最大公約数 gcd と最小公倍数 lcm</h3>
+<p class="see">ライブラリ: <a href="lib/gcd.html"><code>gcd / lcm</code></a></p>
 <p>
   prelude の <code>gcd(a: int, b: int) -&gt; int</code> は最大公約数を、
   <code>lcm(a: int, b: int) -&gt; int</code> は最小公倍数を返します。
@@ -1298,6 +1300,7 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
 </figure>
 
 <h3 id="ceil-div">切り上げ除算 ceil_div</h3>
+<p class="see">ライブラリ: <a href="lib/ceil_div.html"><code>ceil_div</code></a></p>
 <p>
   <code>ceil_div(a: int, b: int) -&gt; int</code> は、<code>a</code> を <code>b</code> で割った商を正の無限大方向に丸めて返します
   （<code>/</code> は負の無限大方向に丸める床除算です）。<code>b</code> は 0 以外にしてください。
@@ -1749,6 +1752,7 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
 </p>
 
 <h3 id="search-int">int</h3>
+<p class="see">ライブラリ: <a href="lib/int.html"><code>int</code></a></p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>__add__</code> <code>__sub__</code> <code>__mul__</code> <code>__div__</code> <code>__mod__</code></td><td>四則演算と剰余。除算・剰余は床方式（<a href="#s02">§02</a>）</td></tr>
@@ -1826,6 +1830,7 @@ true true
 </figure>
 
 <h3 id="search-bool">bool</h3>
+<p class="see">ライブラリ: <a href="lib/bool.html"><code>bool</code></a></p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>__hash__</code></td><td>真は 1、偽は 0</td></tr>
@@ -1833,6 +1838,7 @@ true true
 </table>
 
 <h3 id="search-str">str</h3>
+<p class="see">ライブラリ: <a href="lib/str.html"><code>str</code></a>、<a href="lib/chr.html"><code>chr</code></a></p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）</td></tr>
@@ -1936,6 +1942,7 @@ A ab</pre>
 </figure>
 
 <h3 id="search-配列-t">配列 <code>[T]</code></h3>
+<p class="see">ライブラリ: <a href="lib/array.html"><code>array&lt;T&gt;</code></a></p>
 <p>
   これらを組み合わせた書き方と定番の例は<a href="method-chain.html">メソッドチェーン集</a>にまとめています。
 </p>
@@ -2255,6 +2262,7 @@ print(["a", "bb", "ccc"].map(_.len))</pre>
 <h2 id="s10"><span class="no">10</span>範囲と反復プロトコル</h2>
 
 <h3 id="search-range">Range</h3>
+<p class="see">ライブラリ: <a href="lib/range.html"><code>Range</code></a></p>
 <p>
   <code>a..b</code> は終端を含まない範囲、<code>a..=b</code> は終端を含む範囲です。値は <code>Range</code> 型で、変数に保持できます。
   範囲は昇順のみで、<code>a..b</code> は <code>a &gt;= b</code> なら空、<code>a..=b</code> は <code>a &gt; b</code> なら空になります。
@@ -2285,6 +2293,7 @@ for i in r.rev { print(i) }</pre>
 </figure>
 
 <h3 id="search-連番の配列-to_array-iota">連番の配列 <code>to_array</code> / <code>iota</code></h3>
+<p class="see">ライブラリ: <a href="lib/iota.html"><code>iota</code></a></p>
 <p>
   範囲の整数を配列にするには <code>r.to_array</code>、<code>0</code> から数える連番や <code>[l, r)</code> の連番は <code>iota(n)</code> / <code>iota(l, r)</code> が使えます。
   どれも要素数を先に求めて 1 回で確保します。配列が要らず回すだけなら、<code>for i in n:</code> / <code>for i in l..r:</code> にします。
@@ -2314,6 +2323,7 @@ print(iota(a.len).sorted_by(i =&gt; a[i]))</pre>
 </figure>
 
 <h3 id="search-二分探索-first_true-last_true">二分探索 <code>first_true</code> / <code>last_true</code></h3>
+<p class="see">ライブラリ: <a href="lib/first_true.html"><code>first_true / last_true</code></a></p>
 <p>
   <code>first_true(range, pred)</code> と <code>last_true(range, pred)</code> は、範囲 <code>l..r</code>（半開区間 [l, r)）または <code>l..=r</code>（閉区間 [l, r]）の上で述語 <code>pred: fn(int) -&gt; bool</code> を二分探索し、真になる最小・最大の整数を返します（<code>Range</code> 型の変数も渡せます）。
   <code>first_true</code> は <code>false ... false, true ... true</code>、<code>last_true</code> は <code>true ... true, false ... false</code> の単調性を前提とします。
@@ -2403,6 +2413,7 @@ for v in Count(3) { print(v) }</pre>
 <h2 id="s11"><span class="no">11</span>コレクション</h2>
 
 <h3 id="search-dict-k-v-辞書">Dict&lt;K, V&gt; — 辞書</h3>
+<p class="see">ライブラリ: <a href="lib/dict.html"><code>Dict&lt;K, V&gt;</code></a>、<a href="lib/option.html"><code>Option&lt;T&gt;</code></a></p>
 <p>
   <code>d: Dict&lt;str, int&gt; = Dict()</code> や <code>d = Dict&lt;str, int&gt;()</code> で作ります。
   無いキーの既定値は値の型のゼロ値（<code>0</code>、偽、空文字列、空配列など。クラスは引数をゼロ値にして構築したもの）です。
@@ -2451,6 +2462,7 @@ a</pre>
 </figure>
 
 <h3 id="search-deque-t-両端キュー">Deque&lt;T&gt; — 両端キュー</h3>
+<p class="see">ライブラリ: <a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></p>
 <p>
   Queue としても Stack としても使える両端キューです。構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、
   型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code> の各形で書けます。
@@ -2510,11 +2522,11 @@ print(y, q.to_array())</pre>
 </figure>
 
 <h3 id="search-set-t-集合">Set&lt;T&gt; — 集合</h3>
+<p class="see">ライブラリ: <a href="lib/set.html"><code>Set&lt;T&gt;</code></a></p>
 <p>
   重複しない要素の集合です。<code>Set&lt;int&gt;()</code>、<code>Set([1, 2, 1])</code>（配列から要素型を推論）で作ります。
   <code>value class</code> なので代入・配列要素への格納でディープコピーされ、無印の関数引数は読み取り専用です。
   要素には <code>Dict</code> のキーと同じく <code>__hash__</code> と <code>__eq__</code> が必要です。
-  詳しい仕様は<a href="lib/set.html">ライブラリの Set</a>を参照してください。
 </p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
@@ -2527,6 +2539,7 @@ print(y, q.to_array())</pre>
 </table>
 
 <h3 id="search-orderedset-orderedmap-昇順に保つ集合と辞書">OrderedSet&lt;T&gt; / OrderedMap&lt;K, V&gt; — 昇順に保つ集合と辞書</h3>
+<p class="see">ライブラリ: <a href="lib/orderedset.html"><code>OrderedSet&lt;T&gt;</code></a>、<a href="lib/orderedmap.html"><code>OrderedMap&lt;K, V&gt;</code></a></p>
 <p>
   要素（キー）を昇順に保つコンテナです。要素型（キー型）に <code>__lt__</code> と <code>__eq__</code> が必要です。
   <code>OrderedSet&lt;T&gt;()</code> / <code>OrderedSet(a)</code> と、既定値ファクトリを渡す <code>OrderedMap&lt;K, V&gt;(factory)</code> で作ります。
@@ -2534,7 +2547,6 @@ print(y, q.to_array())</pre>
   <code>OrderedMap</code> の <code>m[k]</code> は通常、未登録ならファクトリの値を返すだけで登録せず、書き込み時に登録します（そのため無印引数からも <code>m[k]</code> で読めます。ただし値が参照クラスやそれを含む対象の値型のときは <code>Dict</code> と同じく読み取り時に登録・共有します）。
   登録せずに有無と値を同時に調べるには <code>get(k) -&gt; Option&lt;V&gt;</code> を使います。
   等価比較・ハッシュは内容に基づき、内部のブロック分割やファクトリには依存しません。
-  詳しい仕様は<a href="lib/orderedset.html">OrderedSet</a>と<a href="lib/orderedmap.html">OrderedMap</a>のページにあります。
 </p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
@@ -2546,12 +2558,12 @@ print(y, q.to_array())</pre>
 </table>
 
 <h3 id="search-heap-t-優先度付きキュー">Heap&lt;T&gt; — 優先度付きキュー</h3>
+<p class="see">ライブラリ: <a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></p>
 <p>
   最も小さい要素を取り出す優先度付きキューです（<code>value class</code>）。<code>Heap&lt;Pos2&gt;()</code>、<code>h: Heap&lt;int&gt; = Heap()</code> で作り、
   順序は要素型の <code>__lt__</code> で決まります。<code>Heap&lt;T&gt;(key)</code> で <code>key</code> の値の小さい順に変えられます（<code>Heap&lt;int&gt;(-_)</code> は大きい順）。
   出し入れの実体は <code>__push_back__</code> / <code>__pop_front__</code> で、矢印演算子（<a href="#search-矢印演算子">§02</a>）でも出し入れできます。
   空のときに <code>pop</code> / <code>peek</code> を呼ぶのは契約違反です（<a href="#s15">§15</a>。デバッグ実行では位置つきで停止、提出モードでは未定義）。
-  詳しい仕様は<a href="lib/heap.html">Heap</a>のページにあります。
 </p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
@@ -2562,9 +2574,10 @@ print(y, q.to_array())</pre>
 </table>
 
 <h3 id="search-segtree-lazysegtree-dsu">SegTree / LazySegTree / DSU</h3>
+<p class="see">ライブラリ: <a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a>、<a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a>、<a href="lib/dsu.html"><code>DSU</code></a></p>
 <p>
   いずれも通常の <code>class</code>（参照クラス）で、<code>private</code> のフィールドを持ちます。添字・区間の範囲外アクセスは検査されません
-  （<code>DSU</code> は配列の添え字エラーになる範囲もあります）。詳しい仕様は各ページを参照してください。
+  （<code>DSU</code> は配列の添え字エラーになる範囲もあります）。
 </p>
 <table>
   <tr><th>型</th><th>内容</th></tr>
@@ -2574,11 +2587,11 @@ print(y, q.to_array())</pre>
 </table>
 
 <h3 id="search-compress">Compress&lt;T&gt; — 座標圧縮</h3>
+<p class="see">ライブラリ: <a href="lib/compress.html"><code>Compress&lt;T&gt;</code></a></p>
 <p>
   登録した異なる値を昇順に持ち、値と番号（0 始まりの順位）を相互に引く <code>value class</code> です。要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。
   <code>Compress(a)</code> は配列から一度で作り、<code>Compress&lt;int&gt;()</code> は空で作って <code>add</code> / <code>add_all</code> のあとに <code>build()</code> で確定します。
   値を足してから <code>build()</code> するまでに問い合わせると実行時エラーです。配列を番号へ置き換えるだけなら <code>a.compress</code>（<a href="#search-配列-t">§09</a>）が速く済みます。
-  詳しい仕様は<a href="lib/compress.html">Compress</a>のページにあります。
 </p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
@@ -2592,12 +2605,12 @@ print(y, q.to_array())</pre>
 </table>
 
 <h3 id="search-mint99-mint17-frac-剰余と有理数">ModInt&lt;M&gt; / mint99 / mint17 / frac — 剰余と有理数</h3>
+<p class="see">ライブラリ: <a href="lib/modint.html"><code>ModInt&lt;M&gt;</code></a>、<a href="lib/mint99.html"><code>mint99</code></a>、<a href="lib/mint17.html"><code>mint17</code></a>、<a href="lib/frac.html"><code>frac</code></a></p>
 <p>
   いずれも <code>value class</code> です。<code>ModInt&lt;M&gt;</code> は任意の定数法 <code>M</code> の剰余クラスで、<code>mint99</code>（<code>ModInt&lt;998244353&gt;</code>）と <code>mint17</code>（<code>ModInt&lt;1000000007&gt;</code>）はその別名です。
   四則・<code>**</code>（負の指数は逆元経由）・<code>==</code> / <code>!=</code> が使え、<code>mint99</code> / <code>mint17</code> は <code>int</code> との混合演算も両方向とも書けます。
   割り算と <code>inv</code> は法が素数であることが前提で、0 での割り算と 0 の逆元は実行時エラーです。また演算途中の積が符号付き <code>int</code> に収まる範囲で使います。
   <code>frac</code> は常に既約に正規化した有理数で、<code>//</code> 演算子（<a href="#s02">§02</a>）でも作れます。桁あふれは実行時エラーです。
-  詳しい仕様は<a href="lib/modint.html">ModInt</a>・<a href="lib/mint99.html">mint99</a>・<a href="lib/mint17.html">mint17</a>・<a href="lib/frac.html">frac</a>のページにあります。
 </p>
 <table>
   <tr><th>型</th><th>内容</th></tr>
@@ -2606,6 +2619,7 @@ print(y, q.to_array())</pre>
 </table>
 
 <h3 id="search-filedata-read_file-の結果">FileData — read_file の結果</h3>
+<p class="see">ライブラリ: <a href="lib/filedata.html"><code>FileData</code></a></p>
 <table>
   <tr><th>フィールド</th><th>内容</th></tr>
   <tr><td><code>ok: bool</code></td><td>開けて最後まで読めたときだけ真。空のファイルは真で <code>text</code> は空</td></tr>
@@ -2613,6 +2627,7 @@ print(y, q.to_array())</pre>
 </table>
 
 <h3 id="search-pos2-pos3-座標">Pos2 / Pos3 — 座標</h3>
+<p class="see">ライブラリ: <a href="lib/pos2.html"><code>Pos2</code></a>、<a href="lib/pos3.html"><code>Pos3</code></a></p>
 <p>
   グリッド上の座標を表すクラスです。<code>Pos2</code> はフィールド <code>x: int</code>、<code>y: int</code>、<code>Pos3</code> はそれに <code>z: int</code> を加えたものを持ちます。
   どちらも次元を数値の型引数に取る1つのクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos2</code> と <code>Pos&lt;2&gt;</code>、<code>Pos3</code> と <code>Pos&lt;3&gt;</code> は同じ型です（<a href="#search-型の別名">§08</a>）。
@@ -2643,6 +2658,7 @@ print(d[{1, 2}], d[{3, 3}])</pre>
 </figure>
 
 <h3 id="search-dir4-dir8-方向定数">DIR4 / DIR8 — 方向定数</h3>
+<p class="see">ライブラリ: <a href="lib/dir4.html"><code>DIR4 / DIR8</code></a></p>
 <p>
   グリッド走査のための、移動方向を集めた <code>[Pos2]</code> の定数です。第0成分が行方向（下が +）、第1成分が列方向（右が +）で、どちらも <code>{1, 0}</code> から反時計回り（画面上の見た目）です。
   <code>DIR4</code> は上下左右の4方向 <code>[{1, 0}, {0, 1}, {-1, 0}, {0, -1}]</code>、<code>DIR8</code> は斜めを含む8方向 <code>[{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}]</code> です。
@@ -2697,6 +2713,7 @@ for d in DIR4 {
 <h2 id="s13"><span class="no">13</span>入出力</h2>
 
 <h3 id="search-出力">出力</h3>
+<p class="see">ライブラリ: <a href="lib/print.html"><code>print</code></a>、<a href="lib/eprint.html"><code>eprint</code></a></p>
 <table>
   <tr><th>形</th><th>内容</th></tr>
   <tr><td><code>print(x)</code></td><td>提出用に値を文字列化して改行つきで出す。文字列化の規則: 文字列はそのまま、数値は10進、<code>bool</code> は <code>true</code> / <code>false</code>、1次元配列は要素を空白区切り、2次元配列は1行ずつ改行区切り、クラスは <code>__str__</code> の結果。<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラー</td></tr>
@@ -2907,6 +2924,7 @@ print(a[1])</pre>
 </figure>
 
 <h3 id="search-コマンドライン引数とファイル">コマンドライン引数とファイル</h3>
+<p class="see">ライブラリ: <a href="lib/args.html"><code>args</code></a>、<a href="lib/read_file.html"><code>read_file</code></a>、<a href="lib/write_file.html"><code>write_file</code></a>、<a href="lib/exit.html"><code>exit</code></a></p>
 <table>
   <tr><th>関数</th><th>内容</th></tr>
   <tr><td><code>args() -&gt; [str]</code></td><td>コマンドライン引数全体。<code>[0]</code> はプログラム名（起動されたときの文字列そのまま）</td></tr>

@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from docs_layout import NAV, header_links, side_links  # noqa: E402
 from gen_docs_search import build as build_search  # noqa: E402
 from gen_docs_search import read_page  # noqa: E402
-from lib_docs_data import GROUPS, PAGES  # noqa: E402
+from lib_docs_data import GROUPS, PAGES, REFERENCE  # noqa: E402
 
 LIB_DIR = ROOT / "docs" / "lib"
 FOOTER = """<footer>
@@ -111,6 +111,9 @@ def validate_data():
         for rel in page.get("related", []):
             if rel not in slugs:
                 errors.append(f"[{page['slug']}] related の参照先がありません: {rel}")
+    for slug in REFERENCE:
+        if slug not in slugs:
+            errors.append(f"REFERENCE のページがありません: {slug}")
     return errors
 
 
@@ -296,6 +299,10 @@ def render_page(page):
     parts.append(f'<p class="eyebrow">ライブラリ — {esc(page["kind"])}</p>')
     parts.append(f'<h1 class="page">{esc(page["name"])}</h1>')
     parts.append(f'<p class="lede">{esc(page["summary"])}</p>')
+    if page["slug"] in REFERENCE:
+        anchor, label = REFERENCE[page["slug"]]
+        parts.append(f'<p class="see">言語仕様: <a href="../reference.html#{anchor}">'
+                     f'リファレンス {esc(label)}</a></p>')
     if page.get("signature"):
         parts.append('<figure class="code">')
         parts.append('  <figcaption>シグネチャ</figcaption>')
