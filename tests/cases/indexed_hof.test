@@ -1,0 +1,486 @@
+# 配列の高階メソッドへ `(添え字, 要素)` を受ける関数を渡す形
+
+=== indexed-hof-forms
+# rule: R-ARRAY-INDEXED-HOF
+--- run
+
+def fn2(i: int, x: int) -> int:
+    return i * 100 + x
+def odd_at(i: int, x: int) -> bool:
+    return i % 2 == 1
+def gen(i, x):
+    return x + i
+def ov(x: str) -> int:
+    return x.len
+def ov(i: int, x: int) -> int:
+    return i - x
+def mk(k: int) -> fn(int, int) -> int:
+    return (i, x) => i * k + x
+
+def main():
+    a = [5, 2, 8, 1, 9]
+    print(a.filter((i, x) => i % 2 == 0))
+    print(a.map((i, x) => x + i))
+    print(a.count_if((i, x) => x > i), a.any((i, x) => x == i), a.all((i, x) => x > i))
+    print(a.sum((i, x) => i * x))
+    print(a.map((i, x) =>:
+        t = x * 10
+        return t + i
+    ))
+    print(a.filter((i, x) =>:
+        return i > 0 && x > 1
+    ))
+    print(a.map(_1 + _2), a.map(_ + _2))
+    print(a.filter(_1 % 2 == 0 && _2 > 0))
+    print(a.count_if(_2 > _1), a.any(_2 == _1), a.all(_2 > _1), a.sum(_1 * _2), a.map(_2))
+    print(a.map(fn2))
+    print(a.filter(odd_at), a.count_if(odd_at), a.any(odd_at), a.all(odd_at))
+    print(a.sum(fn2), a.map(gen), a.map(ov))
+    f = fn2
+    g = odd_at
+    print(a.map(f), a.filter(g), a.sum(f))
+    print(a.map(mk(3)), a.sum(mk(2)))
+    c = true
+    print(a.map(((i, x) => i) if c else ((i, x) => x)))
+--- out
+5 8 9
+5 3 10 4 13
+4 false false
+57
+50 21 82 13 94
+2 8 9
+5 3 10 4 13 5 3 10 4 13
+5 8 9
+4 false false 57 5 2 8 1 9
+5 102 208 301 409
+2 1 2 true false
+1025 5 3 10 4 13 -5 -1 -6 2 -5
+5 102 208 301 409 2 1 1025
+5 5 14 10 21 45
+0 1 2 3 4
+
+=== indexed-hof-one-arg-unchanged
+# rule: R-ARRAY-INDEXED-HOF
+--- run
+
+def dbl(x: int) -> int:
+    return x * 2
+
+def main():
+    a = [5, 2, 8, 1, 9]
+    print(a.filter(x => x > 2), a.filter(_ > 2), a.map(_ * 2), a.map(dbl), a.map(_1 + 1))
+    print(a.any, a.all, a.sum, a.sum(1..3), a.any(), a.all(), a.sum(_ * _))
+    print(a.count_if(_ > 2), a.any(_ > 8), a.all(_ > 0))
+    # 範囲の字面と単独のプレースホルダは区間和のまま。外側の 2 引数の `_2` も同じ
+    ranges = [(0, 2), (1, 4)]
+    print(ranges.map(a.sum(_[0].._[1])))
+    rs = [0..2, 1..4]
+    print(rs.map(a.sum(_)), rs.map(a.sum(_2)))
+--- out
+5 8 9 5 8 9 10 4 16 2 18 10 4 16 2 18 6 3 9 2 10
+true true 25 10 true true 175
+3 true true
+7 11
+7 11 7 11
+
+=== indexed-hof-values
+--- run
+
+value class One:
+    v: int
+
+value class Two:
+    x: int
+    y: int
+
+value class Boxed:
+    name: str
+    xs: [int]
+
+def main():
+    ones = [One(i * 10) for i in 4]
+    print(ones.filter((i, o) => i % 2 == 0 && o.v >= 0).map(_.v), ones.map((i, o) => One(o.v + i)).map(_.v))
+    twos = [Two(i, i + 1) for i in 4]
+    print(twos.filter((i, t) => t.y == i + 1).len, twos.map((i, t) => Two(t.y, i))[-1].x, twos.sum((i, t) => t.x * i))
+    bs = [Boxed(f"n{i}", [i]) for i in 3]
+    b2 = bs.filter((i, b) => i > 0)
+    b2[0].xs[0] = -5
+    m = bs.map((i, b) => Boxed(b.name + "!", b.xs + [i]))
+    print(bs[1].xs[0], b2[0].xs[0], m[-1].name, m[-1].xs)
+    s = ["ab", "c", "def"]
+    print(s.filter((i, x) => i != 1), s.map((i, x) => f"{i}:{x}"), s.sum((i, x) => x * i))
+    print(s.sum((i, x) => x.len * i), s.map(_2.len + _1))
+    g = [[1, 2], [3], [4, 5, 6]]
+    h = g.filter((i, row) => i != 1)
+    h[0][0] = 100
+    print(g[0], h[0])
+    print(g.sum((i, row) => row.sum * i), g.sum((i, row) => [i] + row))
+    t = [(1, "x"), (2, "y")]
+    print(t.map((i, p) => p[0] + i), t.filter((i, p) => i == 1).map(_[1]))
+    d = Dict<str, int>()
+    d["a"] = 1
+    ds = [d, d]
+    es = ds.filter((i, e) => i == 0)
+    es[0]["a"] = 5
+    print(ds[0]["a"], es[0]["a"], ds.map((i, e) => e["a"] + i), ds.sum((i, e) => e.len * i))
+    print([c for c in "hello"].map((i, c) => c + i))
+--- out
+0 20 0 11 22 33
+4 4 14
+1 -5 n2! 2 2
+ab def 0:ab 1:c 2:def cdefdef
+7 2 2 5
+1 2 100 2
+33 0 1 2 1 3 2 4 5 6
+1 3 y
+1 5 1 2 1
+h f n o s
+
+=== indexed-hof-empty
+--- run
+
+def main():
+    e: [int] = []
+    print(e.map((i, x) => x).len, e.filter((i, x) => true).len, e.sum((i, x) => x), e.count_if((i, x) => true), e.any((i, x) => true), e.all((i, x) => false))
+    m: [inf] = []
+    print(e.sum((i, x) => INF), m.sum((i, x) => x))
+--- out
+0 0 0 0 false true
+0 0
+
+=== indexed-hof-empty-sum-float
+--- runtime-error
+
+def main():
+    e: [int] = []
+    print(e.sum((i, x) => 0.5))
+--- message
+添え字が範囲外です
+
+=== indexed-hof-empty-sum-str
+--- runtime-error
+
+def main():
+    e: [int] = []
+    print(e.sum((i, x) => "a"))
+--- message
+添え字が範囲外です
+
+=== indexed-hof-contexts
+--- run
+
+def keep<T>(a: [T]) -> [T]:
+    return a.filter((i, x) => i % 2 == 0)
+
+def idx<T>(a: [T]) -> [int]:
+    return a.map((i, x) => i)
+
+def apply(a: [int], f: fn(int, int) -> int) -> [int]:
+    return a.map(f)
+
+class Bag:
+    items: [int]
+    def __init__(self):
+        self.items = [3, 4, 5]
+    def weighted(self) -> int:
+        return self.items.sum((i, x) => i * x)
+
+def main():
+    a = [10, 20, 30, 40]
+    print(keep(a), keep(["a", "b", "c"]), idx(["a", "b"]))
+    k = 7
+    print(apply(a, (i, x) => x + i + k), a.map((i, x) => a[i] + x + k), a.map(_2 + k))
+    print(Bag().weighted())
+    xss = [[1, 2], [3, 4, 5]]
+    print(xss.map(xs => xs.map((i, x) => x * i)))
+    print(xss.map((j, xs) => xs.sum((i, x) => x * i + j)))
+    print(a.map((i, x) => (i, x)))
+    m: [inf] = a.map((i, x) => INF if i == 0 else x)
+    print(m.min, a.map((i, x) => x / 2.0))
+--- out
+10 30 a c 0 1
+17 28 39 50 27 47 67 87 17 27 37 47
+14
+0 2
+0 4 10
+2 17
+(0, 10) (1, 20) (2, 30) (3, 40)
+20 5 10 15 20
+
+=== indexed-hof-generic-lambda-then-instantiate
+# ラムダを含むジェネリック関数を実体化した後のクラス実体化で、コンパイルが
+# 終わらなくならないこと
+--- run
+
+def keep<T>(a: [T]) -> [T]:
+    return a.filter(x => true)
+
+def main():
+    print(keep([1]), keep(["a"]))
+    a = [1, 2]
+    print(a.map(x => x + 1), a.sum(x => x * 3))
+--- out
+1 a
+2 3 9
+
+=== indexed-hof-fusion
+--- run
+
+def main():
+    n = in
+    a = in[n]
+    k = in
+    t = [(x, x * x) for x in a]
+    print(a.filter((i, x) => i % 2 == 0).map((i, x) => x * k + i).sum)
+    print(a.filter((i, x) => x > k).filter((i, x) => i % 2 == 1).len, a.map((i, x) => x + i).filter(_ % 2 == 1).len)
+    print(a.filter(x => x > 2).sum((i, x) => x * i), a.filter(x => x > 2).count_if((i, x) => x > i + 3))
+    print(a.filter((i, x) => i > 0).any((i, x) => i == 5), a.filter((i, x) => x > k).all((i, x) => i < x))
+    print(a.map((i, x) => i).filter((i, x) => x % 2 == 0).max, a.map(_1 * 10 + _2).filter((i, x) => i < 3).min)
+    print(a.filter((i, x) => i % 3 != 0).map((i, x) => x * 100 + i))
+    print(t.filter((i, p) => p[0] % 2 == 0).map((i, p) => p[1] ^ i).sum)
+--- stdin
+6 5 2 8 4 9 6 4
+--- out
+91
+2 5
+67 3
+false true
+4 5
+200 801 902 603
+126
+
+=== indexed-hof-fusion-off
+--- run
+
+def main():
+    n = in
+    a = in[n]
+    k = in
+    t = [(x, x * x) for x in a]
+    print(a.filter((i, x) => i % 2 == 0).map((i, x) => x * k + i).sum)
+    print(a.filter((i, x) => x > k).filter((i, x) => i % 2 == 1).len, a.map((i, x) => x + i).filter(_ % 2 == 1).len)
+    print(a.filter(x => x > 2).sum((i, x) => x * i), a.filter(x => x > 2).count_if((i, x) => x > i + 3))
+    print(a.filter((i, x) => i > 0).any((i, x) => i == 5), a.filter((i, x) => x > k).all((i, x) => i < x))
+    print(a.map((i, x) => i).filter((i, x) => x % 2 == 0).max, a.map(_1 * 10 + _2).filter((i, x) => i < 3).min)
+    print(a.filter((i, x) => i % 3 != 0).map((i, x) => x * 100 + i))
+    print(t.filter((i, p) => p[0] % 2 == 0).map((i, p) => p[1] ^ i).sum)
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- stdin
+6 5 2 8 4 9 6 4
+--- out
+91
+2 5
+67 3
+false true
+4 5
+200 801 902 603
+126
+
+=== indexed-hof-fusion-submit
+--- run
+
+def main():
+    n = in
+    a = in[n]
+    k = in
+    t = [(x, x * x) for x in a]
+    print(a.filter((i, x) => i % 2 == 0).map((i, x) => x * k + i).sum)
+    print(a.filter((i, x) => x > k).filter((i, x) => i % 2 == 1).len, a.map((i, x) => x + i).filter(_ % 2 == 1).len)
+    print(a.filter(x => x > 2).sum((i, x) => x * i), a.filter(x => x > 2).count_if((i, x) => x > i + 3))
+    print(a.filter((i, x) => i > 0).any((i, x) => i == 5), a.filter((i, x) => x > k).all((i, x) => i < x))
+    print(a.map((i, x) => i).filter((i, x) => x % 2 == 0).max, a.map(_1 * 10 + _2).filter((i, x) => i < 3).min)
+    print(a.filter((i, x) => i % 3 != 0).map((i, x) => x * 100 + i))
+    print(t.filter((i, p) => p[0] % 2 == 0).map((i, p) => p[1] ^ i).sum)
+--- flags --submit
+--- stdin
+6 5 2 8 4 9 6 4
+--- out
+91
+2 5
+67 3
+false true
+4 5
+200 801 902 603
+126
+
+=== indexed-hof-fusion-no-intermediate
+# 添え字を受ける filter / map の段は 1 本のループになり、段ごとの呼び出しが残らない
+--- script
+cat > a.sp <<'SP'
+a = iota(in)
+print(a.filter((i, x) => i % 2 == 0).map((i, x) => x ^ i).sum)
+print(a.filter(_ % 3 == 0).count_if((i, x) => x > i), a.map(_1 ^ _2).any((i, x) => x > i))
+SP
+"$SPELL_BIN" -S -o on a.sp
+SPELL_DISABLE_COMP_FUSION=1 "$SPELL_BIN" -S -o off a.sp
+pattern='call [a-z0-9]* @f[0-9]*(ptr %t[0-9]*, ptr @closure'
+! grep "$pattern" on.ll
+grep -q "$pattern" off.ll
+
+=== indexed-hof-memory
+--- run
+
+def main():
+    s = 0
+    for k in 300:
+        strs = [f"s{i}" for i in 2000]
+        arrs = [[i] * 20 for i in 200]
+        s += strs.filter((i, x) => i % 3 == 0).len + strs.map((i, x) => x + "x")[-1].len
+        s += strs.sum((i, x) => x if i < 3 else "").len
+        s += arrs.filter((i, x) => i > 0).len + arrs.map((i, x) => x + [i])[-1].len
+        s += arrs.sum((i, x) => [i] if i < 5 else []).len
+    print(s)
+--- ulimit-v 131072
+--- out
+271200
+
+=== indexed-hof-error-three-params
+--- error
+
+def main():
+    a = [1, 2]
+    a.filter((i, x, y) => true)
+--- message
+ラムダの引数は3個ですが、1個が期待されています
+
+=== indexed-hof-error-third-placeholder
+--- error
+
+def main():
+    a = [1, 2]
+    a.map(_1 + _3)
+--- message
+ラムダの引数は3個ですが、1個が期待されています
+
+=== indexed-hof-error-index-type
+--- error
+
+def main():
+    a = [1, 2]
+    a.map((i: str, x) => x)
+--- message
+ラムダの引数の型は`str`ですが、`int`が期待されています
+
+=== indexed-hof-error-pred-result
+--- error
+
+def main():
+    a = [1, 2]
+    a.filter((i, x) => x)
+--- message
+ラムダの戻り値は`bool`ですが、`int`が返されています
+
+=== indexed-hof-error-argument-count
+--- error
+
+def main():
+    a = [1, 2]
+    a.count_if((i, x) => true, 1)
+--- message
+クラス`array`のメソッド`count_if`の引数は1個ですが、2個が指定されています
+
+=== indexed-hof-error-no-argument
+--- error
+
+def main():
+    a = [1, 2]
+    a.filter()
+--- message
+クラス`array`のメソッド`filter`の引数は1個ですが、0個が指定されています
+
+=== indexed-hof-error-sum-bool
+--- error
+
+def main():
+    a = [1, 2]
+    a.sum((i, x) => x > 0)
+--- message
+`sum`に渡す関数の戻り型`bool`は`+`で足せません
+
+=== indexed-hof-error-min-by
+--- error
+
+def main():
+    a = [1, 2]
+    a.min_by((i, x) => x)
+--- message
+ラムダの引数は2個ですが、1個が期待されています
+
+=== indexed-hof-error-find-if
+--- error
+
+def main():
+    a = [1, 2]
+    a.find_if((i, x) => true)
+--- message
+ラムダの引数は2個ですが、1個が期待されています
+
+=== indexed-hof-error-value-index-type
+--- error
+
+def g(x: str, i: int) -> int:
+    return i
+
+def main():
+    a = ["s"]
+    print(a.map(g))
+--- message
+第1引数に添え字の`int`を受ける必要があります
+
+=== indexed-hof-error-value-arity
+--- error
+
+def main():
+    a = [1, 2]
+    f = (x: int, y: int, z: int) => x
+    print(a.map(f))
+--- message
+1引数の関数か (添え字, 要素) の2引数の関数が必要ですが
+
+=== complexity-indexed-hof
+--- script
+
+# 添え字の引数の大きさは配列の長さ。要素の大きさでは数えない
+cat > a.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000)
+print(a.map((i, x) =>:
+    s = 0
+    for j in i:
+        s += j
+    return s + x
+).sum)
+SP
+cat > b.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000)
+print(a.sum((i, x) => (0..i).to_array.sum))
+SP
+cat > c.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000)
+print(a.any((i, x) => a[:i].sum > x))
+SP
+cat > d.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000)
+print(a.all((i, x) => a.count(i) == 0), a.count_if((i, x) => a.count(x) > i))
+SP
+cat > e.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000)
+for v in a.map((i, x) => iota(i)):
+    print(v.sum)
+SP
+cat > f.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000)
+print(a.filter((i, x) => a.count(x) > i).len)
+SP
+for f in a b c d e f; do
+    "$SPELL" --complexity $f.sp > actual
+    grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual || { cat actual; exit 1; }
+done
+cat > g.sp <<'SP'
+>> n a[n] where(1 <= n <= 200000)
+b = a.filter((i, x) => i % 2 == 0).map((i, x) => x + i)
+print(b.sum((i, x) => x * i), a.count_if((i, x) => x > i))
+SP
+"$SPELL" --complexity g.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+
