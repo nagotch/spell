@@ -1179,6 +1179,15 @@ class array<T> {
         return false;
     }
 
+    # 添え字（0始まり）と要素を渡す any
+    #[doc("pred(添え字, 要素) が真になる要素が1つ以上あるかを返す（短絡評価）。空配列は false。")]
+    def any(ro self, pred: fn(int, T) -> bool) -> bool {
+        for i in self.len {
+            if pred(i, self[i]) { return true; }
+        }
+        return false;
+    }
+
     # 全要素が真とみなせるか（短絡評価）。空配列は true
     #[property]
     #[doc("全要素が真とみなせるかを返す（短絡評価）。空配列は true。")]
@@ -1198,12 +1207,31 @@ class array<T> {
         return true;
     }
 
+    # 添え字（0始まり）と要素を渡す all
+    #[doc("全要素で pred(添え字, 要素) が真かを返す（短絡評価）。空配列は true。")]
+    def all(ro self, pred: fn(int, T) -> bool) -> bool {
+        for i in self.len {
+            if !pred(i, self[i]) { return false; }
+        }
+        return true;
+    }
+
     # pred を満たす要素の個数
     #[doc("pred を満たす要素の個数を返す。")]
     def count_if(ro self, pred: fn(T) -> bool) -> int {
         c = 0;
         for i in self.len {
             if pred(self[i]) { c += 1; }
+        }
+        return c;
+    }
+
+    # 添え字（0始まり）と要素を渡す count_if
+    #[doc("pred(添え字, 要素) が真になる要素の個数を返す。")]
+    def count_if(ro self, pred: fn(int, T) -> bool) -> int {
+        c = 0;
+        for i in self.len {
+            if pred(i, self[i]) { c += 1; }
         }
         return c;
     }
@@ -1224,6 +1252,16 @@ class array<T> {
         r: [T] = [];
         for i in self.len {
             if pred(self[i]) { r.append(self[i]); }
+        }
+        return r;
+    }
+
+    # 添え字（0始まり）と要素を渡す filter
+    #[doc("pred(添え字, 要素) が真の要素だけを元の順で集めた新しい配列を返す。")]
+    def filter(ro self, pred: fn(int, T) -> bool) -> [T] {
+        r: [T] = [];
+        for i in self.len {
+            if pred(i, self[i]) { r.append(self[i]); }
         }
         return r;
     }
@@ -1433,6 +1471,31 @@ class __array_ext<T, U> {
         return r;
     }
 
+    # `a.sum(f)` の、f へ添え字（0始まり）と要素を渡す形。扱いは 1 引数版と同じ
+    #[doc("各要素に f(添え字, 要素) を適用した値を先頭から + で足し合わせる。中間配列は作らない。f の戻り型が int・inf なら空の配列は 0 を返し、int の和は sum() と同じく巻き戻る。")]
+    def sum(ro self, f: fn(int, T) -> U) -> U {
+        r = f(0, self[0]);
+        i = 1;
+        n = self.len;
+        while i < n {
+            r += f(i, self[i]);
+            i += 1;
+        }
+        return r;
+    }
+
+    def __sum_int(ro self, f: fn(int, T) -> U) -> U {
+        r = 0;
+        for i in self.len { r = r +% f(i, self[i]); }
+        return r;
+    }
+
+    def __sum_inf(ro self, f: fn(int, T) -> U) -> U {
+        r: inf = 0;
+        for i in self.len { r += f(i, self[i]); }
+        return r;
+    }
+
     # キー関数 key の値が最小の要素を返す。
     # 同点時は先に現れた要素。空配列では実行時エラー（min() と同じ）
     #[doc("キー関数 key の値が最小の要素を返す。同点時は先に現れた要素。空の配列では実行時エラー。")]
@@ -1482,6 +1545,20 @@ class __array_ext<T, U> {
         i = 1;
         while i < n {
             r[i] = f(self[i]);
+            i += 1;
+        }
+        return r;
+    }
+
+    # 添え字（0始まり）と要素を渡す map
+    #[doc("各要素へ f(添え字, 要素) を適用した結果を元の順で集めた新しい配列を返す。")]
+    def map(ro self, f: fn(int, T) -> U) -> [U] {
+        n = self.len;
+        if n == 0 { return []; }
+        r: [U] = [f(0, self[0]); n];
+        i = 1;
+        while i < n {
+            r[i] = f(i, self[i]);
             i += 1;
         }
         return r;

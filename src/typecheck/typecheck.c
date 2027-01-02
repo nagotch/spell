@@ -1290,6 +1290,7 @@ static Type* check_print_multi(Node* node);
 static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected);
 static bool expr_has_placeholder(Node* node);
 static bool lift_placeholder_lambda(Node* node);
+static int peek_callback_arity(Node* node, Type* elem);
 static void check_function_body(Function* fn);
 static void check_function_body_nested(Function* fn);
 static bool type_has_var(Type* t);
@@ -5855,6 +5856,18 @@ static void fail_deferred_funcrefs(Node* node) {
     }
 }
 
+// klass の name のうち、唯一の引数が nparams 引数の関数であるもの
+static Function* array_callback_overload(Class* klass, const char* name, int len, int nparams) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)
+                && fn->nparams == 2 && fn->param_types[1] && fn->param_types[1]->kind == TY_FUNC
+                && fn->param_types[1]->func_nparams == nparams) {
+            return fn;
+        }
+    }
+    return NULL;
+}
+
 // オーバーロードされた呼び出し（同名の定義が複数ある場合）の引数検査
 // と解決。勝者を返し、arg_types と *nargs_out を埋める。
 // 勝者が決まらなければ node の位置でエラーを出して NULL を返す
@@ -5871,6 +5884,23 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
         nargs++;
     }
     *nargs_out = nargs;
+    // 配列の `filter` などは、渡す関数が要素だけを取る形と添え字も取る形の
+    // 2 つを持つ（どちらもメソッドの引数は1個）
+    Function* plain = NULL;
+    Function* indexed = NULL;
+    if (klass && class_has_lang(klass, "array")) {
+        plain = array_callback_overload(klass, name, len, 1);
+        indexed = array_callback_overload(klass, name, len, 2);
+    }
+    if (plain && indexed && nargs != 1 && count_callables(klass, name, len) == 2) {
+        Type* dummy[MAX_PARAMS];
+        Type* expected_list[MAX_PARAMS] = {
+            peek_callback_arity(node->args, NULL) == 2 ? indexed->param_types[1] : plain->param_types[1]
+        };
+        check_args_expected(node->args, dummy, expected_list);
+        error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数は1個ですが、%d個が指定されています", klass->len, klass->name, len, name, nargs);
+        return NULL;
+    }
     // 引数の個数が合う候補を数える
     int arity_n = 0;
     Function* arity_fn = NULL;
@@ -5890,9 +5920,17 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
         arities[0] = '\0';
         size_t used = 0;
         bool first = true;
+        uint64_t listed = 0;
         for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
             if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
                 continue;
+            }
+            int arity = fn->nparams - off;
+            if (plain && indexed && arity >= 0 && arity < 64) {
+                if (listed & (1ULL << arity)) {
+                    continue;
+                }
+                listed |= 1ULL << arity;
             }
             if (used >= sizeof(arities)) {
                 break;
@@ -5910,6 +5948,19 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
             error_node(node, "関数`%.*s`の引数は%d個ですが、合うオーバーロードがありません（定義されている引数の個数: %s）", len, name, nargs, arities);
         }
         return NULL;
+    }
+    // 引数の型を期待型として渡すため、先に関数の引数の個数でどちらかを選ぶ
+    if (plain && indexed && nargs == 1) {
+        Type* elem = klass->targ_count == 1 ? klass->targs[0] : NULL;
+        Function* chosen = peek_callback_arity(node->args, elem) == 2 ? indexed : plain;
+        Type* expected_list[MAX_PARAMS] = { chosen->param_types[1] };
+        check_args_expected(node->args, arg_types, expected_list);
+        // 変数や呼び出し結果の関数値は、型を調べてから選び直す
+        Type* at = arg_types[0];
+        if (at && at->kind == TY_FUNC && at->func_nparams == 2) {
+            return indexed;
+        }
+        return at && at->kind == TY_FUNC && at->func_nparams == 1 ? plain : chosen;
     }
     if (arity_n == 1) {
         Type* expected_list[MAX_PARAMS] = {};
@@ -9409,12 +9460,23 @@ static Type* finish_array_ext_mcall(Node* node, Type* obj, Type* ft, Type* outer
             node->len, node->name, type_text(ft));
         return &ty_unknown;
     }
-    if (ft->func_nparams != 1) {
-        error_node(node->args, "クラス`array`のメソッド`%.*s`の引数には1引数の関数が必要ですが、`%s`が指定されています",
-            node->len, node->name, type_text(ft));
+    // `map` と `sum` は (添え字, 要素) の 2 引数の関数も取る
+    int fn_arity = ft->func_nparams;
+    if (fn_arity != 1 && !(fn_arity == 2 && (is_map || is_sum))) {
+        error_node(node->args, "クラス`array`のメソッド`%.*s`の引数には1引数の関数%sが必要ですが、`%s`が指定されています",
+            node->len, node->name,
+            is_map || is_sum ? "か (添え字, 要素) の2引数の関数" : "", type_text(ft));
         return &ty_unknown;
     }
-    Type* p0 = ft->func_params[0];
+    if (fn_arity == 2) {
+        Type* index = ft->func_params[0];
+        if (!index || index->kind != TY_INT) {
+            error_node(node->args, "クラス`array`のメソッド`%.*s`に渡す2引数の関数は、第1引数に添え字の`int`を受ける必要がありますが、`%s`が指定されています",
+                node->len, node->name, type_text(ft));
+            return &ty_unknown;
+        }
+    }
+    Type* p0 = ft->func_params[fn_arity - 1];
     if (!p0 || p0->kind == TY_UNKNOWN) {
         error_node(node->args, "クラス`array`のメソッド`%.*s`に渡す関数の引数には型注釈が必要です（`%s`の型注釈を付けるか、ラムダを使ってください）",
             node->len, node->name, type_text(elem_val));
@@ -9475,7 +9537,9 @@ static Type* finish_array_ext_mcall(Node* node, Type* obj, Type* ft, Type* outer
         method_name = u_type->kind == TY_INT ? "__sum_int" : "__sum_inf";
         method_len = (int)strlen(method_name);
     }
-    Function* method = find_callable(inst, method_name, method_len);
+    Function* method = is_map || is_sum
+        ? array_callback_overload(inst, method_name, method_len, fn_arity)
+        : find_callable(inst, method_name, method_len);
     if (!method) {
         error_node(node, "クラス`array`にメソッド`%.*s`は定義されていません", node->len, node->name);
         return &ty_unknown;
@@ -9503,7 +9567,9 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
     }
     Type* elem = array_ext_elem(obj);
     Type* elem_val = array_ext_elem_value(elem);
-    Type* fparams[1] = { elem_val };
+    int fn_arity = (is_map || is_sum) && node->args && !node->args->next
+        && peek_callback_arity(node->args, elem_val) == 2 ? 2 : 1;
+    Type* fparams[2] = { fn_arity == 2 ? &ty_int : elem_val, elem_val };
     // map は外側の期待配列型 [U] の要素型をラムダ本体の期待戻り型へ
     // 伝播する（空 Dict・入れ子ラムダ・inf 拡張のため）
     Type* exp_ret = &ty_unknown;
@@ -9514,7 +9580,7 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
             && !type_has_var(outer_expected->elem)) {
         exp_ret = elem_value_type(outer_expected->elem);
     }
-    Type* exp_fn = func_type(fparams, 1, exp_ret);
+    Type* exp_fn = func_type(fparams, fn_arity, exp_ret);
     Type* expected_list[MAX_PARAMS] = { exp_fn };
     Type* arg_types[MAX_PARAMS];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
@@ -13122,6 +13188,48 @@ static void lift_rewrite_node(Node* n, LiftCtx* ctx) {
     lift_rewrite_list(n->args, ctx);
     lift_rewrite_list(n->named_args, ctx);
     lift_rewrite_node(n->unpack_stmt, ctx);
+}
+
+// 配列の高階メソッドへ渡す引数が何引数の関数になるかを、型検査の前に
+// 字面から調べる。(添え字, 要素) の形なら 2、要素だけなら 1、型を調べないと
+// 分からなければ 0。elem は要素の型（名前で指す関数の候補の絞り込みに使う）
+static int peek_callback_arity(Node* node, Type* elem) {
+    if (!node) {
+        return 0;
+    }
+    if (node->kind == ND_LAMBDA) {
+        return node->func ? node->func->nparams : 0;
+    }
+    if (node->kind == ND_FUNCREF) {
+        // 同じ名前で 1 引数の定義が要素を受けられるなら、そちらを優先する
+        bool indexed = false;
+        for (Function* fn = fn_index_bucket(node->name, node->len); fn; fn = fn->name_next) {
+            if (fn->instance_of || fn->klass || fn->len != node->len
+                    || memcmp(fn->name, node->name, node->len)) {
+                continue;
+            }
+            if (fn->nparams == 1) {
+                Type* p = fn->param_types[0];
+                if (!p || !elem || type_has_var(p) || type_equals(p, elem)) {
+                    return 1;
+                }
+            } else if (fn->nparams == 2) {
+                indexed = true;
+            }
+        }
+        return indexed ? 2 : 0;
+    }
+    if (node->kind == ND_CONDITIONAL) {
+        int then = peek_callback_arity(node->then, elem);
+        return then ? then : peek_callback_arity(node->els, elem);
+    }
+    if (expr_has_placeholder(node)) {
+        // `_1` までなら要素だけ、`_2` まであれば (添え字, 要素)
+        LiftCtx ctx = {};
+        lift_scan_node(node, &ctx, false);
+        return ctx.max_index;
+    }
+    return 0;
 }
 
 // プレースホルダを含む式ノード node をその場で ND_LAMBDA へ書き換える。
