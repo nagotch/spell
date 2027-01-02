@@ -423,7 +423,8 @@ static bool chain_total(Node* n, Function* lambda) {
         case ND_GVAR:
             return chain_scalar(n->type);
         case ND_LVAR:
-            return !lambda || n->offset == layout_param_offset(0);
+            return !lambda || n->offset == layout_param_offset(0)
+                || (lambda->nparams == 2 && n->offset == layout_param_offset(1));
         case ND_CAPVAR: {
             if (!lambda) {
                 return chain_scalar(n->type);
@@ -465,14 +466,22 @@ static bool chain_total(Node* n, Function* lambda) {
     }
 }
 
+// param は要素の型。`(添え字, 要素)` を受ける 2 引数の形も認める
 static bool chain_lambda(Node* value, Type* param, Type* result, ChainLambda* out) {
     if (!value || value->next || (value->kind != ND_LAMBDA && value->kind != ND_FUNCREF)) {
         return false;
     }
     Function* fn = value->func;
-    if (!fn || !fn_body_checked(fn) || fn->klass || fn->nparams != 1
-            || fn->param_borrow[0] == BORROW_RW || !type_strict_equals(fn->param_types[0], param)
+    if (!fn || !fn_body_checked(fn) || fn->klass || (fn->nparams != 1 && fn->nparams != 2)
             || !type_strict_equals(fn->return_type, result) || !effect_fn_writes_nothing(fn)) {
+        return false;
+    }
+    if (fn->nparams == 2 && (fn->param_borrow[0] == BORROW_RW
+            || !type_strict_equals(fn->param_types[0], &ty_int))) {
+        return false;
+    }
+    if (fn->param_borrow[fn->nparams - 1] == BORROW_RW
+            || !type_strict_equals(fn->param_types[fn->nparams - 1], param)) {
         return false;
     }
     for (Capture* c = fn->captures; c; c = c->next) {
@@ -554,9 +563,11 @@ static int chain_temp(int* next) {
     return off;
 }
 
-static Node* chain_inline(Node* n, Function* lambda, Node* input, bool masked) {
+// position は、2 引数の lambda の添え字引数へ差し込む値
+static Node* chain_inline(Node* n, Function* lambda, Node* input, Node* position, bool masked) {
     Node* copy = create_node(n->kind);
-    *copy = n->kind == ND_LVAR ? *input : *n;
+    *copy = n->kind != ND_LVAR ? *n
+        : lambda->nparams == 2 && n->offset == layout_param_offset(0) ? *position : *input;
     copy->next = NULL;
     if (n->kind == ND_LVAR) {
         return copy;
@@ -577,15 +588,15 @@ static Node* chain_inline(Node* n, Function* lambda, Node* input, bool masked) {
         }
     }
     if (n->left_child) {
-        copy->left_child = chain_inline(n->left_child, lambda, input, masked);
+        copy->left_child = chain_inline(n->left_child, lambda, input, position, masked);
     }
     if (n->right_child) {
-        copy->right_child = chain_inline(n->right_child, lambda, input, masked);
+        copy->right_child = chain_inline(n->right_child, lambda, input, position, masked);
     }
     if (n->kind == ND_CONDITIONAL) {
-        copy->cond = chain_inline(n->cond, lambda, input, masked);
-        copy->then = chain_inline(n->then, lambda, input, masked);
-        copy->els = chain_inline(n->els, lambda, input, masked);
+        copy->cond = chain_inline(n->cond, lambda, input, position, masked);
+        copy->then = chain_inline(n->then, lambda, input, position, masked);
+        copy->els = chain_inline(n->els, lambda, input, position, masked);
     }
     return copy;
 }
@@ -737,6 +748,24 @@ static void fuse_chain(Node* n, void* data) {
         setup = &(*setup)->next;
     }
 
+    // filter より後ろの段が受ける添え字は、そこまで残った要素の通し番号。
+    // stages は後ろから実行する順に並んでいる
+    int counters[65] = {0};
+    bool counting = false;
+    bool dropped = false;
+    for (int i = count - 1; i >= -1; i--) {
+        Function* fn = i >= 0 ? stages[i].lambda.fn : predicate.fn;
+        if (dropped && fn && fn->nparams == 2) {
+            counters[i + 1] = chain_temp(next);
+            *setup = chain_assign(counters[i + 1], &ty_int, comp_fusion_num(0, tok), tok);
+            setup = &(*setup)->next;
+            counting = true;
+        }
+        dropped |= i >= 0 && stages[i].filter;
+    }
+    // カウンタを進める段があるときは、全要素を評価する形にしない
+    bool selecting = additive && !counting;
+
     Node* loop = create_node(ND_WHILE);
     loop->tok = tok;
     loop->cond = comp_fusion_binop(OP_LT, chain_slot(index, &ty_int, tok),
@@ -757,10 +786,21 @@ static void fuse_chain(Node* n, void* data) {
     }
     Node* keep = NULL;
     for (int i = count - 1; i >= 0; i--) {
+        int counter = counters[i + 1];
+        Node* position = chain_slot(counter ? counter : index, &ty_int, tok);
         Node* value = chain_inline(stages[i].lambda.body, stages[i].lambda.fn, current,
-            additive && filtered);
+            position, selecting && filtered);
         if (stages[i].filter) {
-            if (additive) {
+            if (counter) {
+                // 添え字を読み終えてから進める
+                int off = chain_temp(next);
+                *tail = chain_assign(off, value->type, value, tok);
+                tail = &(*tail)->next;
+                value = chain_slot(off, value->type, tok);
+                *tail = chain_incr(counter, comp_fusion_num(1, tok), tok);
+                tail = &(*tail)->next;
+            }
+            if (selecting) {
                 keep = keep ? comp_fusion_binop(OP_BITAND, keep, value, bool_type(), tok) : value;
             } else {
                 Node* accepted = chain_block(NULL, &ty_unknown, tok);
@@ -772,9 +812,27 @@ static void fuse_chain(Node* n, void* data) {
             *tail = chain_assign(off, value->type, value, tok);
             tail = &(*tail)->next;
             current = chain_slot(off, value->type, tok);
+            if (counter) {
+                *tail = chain_incr(counter, comp_fusion_num(1, tok), tok);
+                tail = &(*tail)->next;
+            }
         }
     }
     Node* value = current;
+    Node* matched = NULL;
+    if (predicate.fn) {
+        int counter = counters[0];
+        matched = chain_inline(predicate.body, predicate.fn, current,
+            chain_slot(counter ? counter : index, &ty_int, tok), selecting && filtered);
+        if (counter) {
+            int off = chain_temp(next);
+            *tail = chain_assign(off, matched->type, matched, tok);
+            tail = &(*tail)->next;
+            matched = chain_slot(off, matched->type, tok);
+            *tail = chain_incr(counter, comp_fusion_num(1, tok), tok);
+            tail = &(*tail)->next;
+        }
+    }
     if (op == CHAIN_ARRAY) {
         *tail = chain_store(acc, index, result, value, filtered, tok);
     } else if (additive) {
@@ -784,7 +842,7 @@ static void fuse_chain(Node* n, void* data) {
         } else if (op == CHAIN_COUNT || op == CHAIN_COUNT_IF) {
             Node* match = op == CHAIN_COUNT
                 ? comp_fusion_binop(OP_EQ, value, chain_slot(needle, n->args->type, tok), bool_type(), tok)
-                : chain_inline(predicate.body, predicate.fn, current, filtered);
+                : matched;
             amount = keep ? comp_fusion_binop(OP_BITAND, keep, match, bool_type(), tok) : match;
         }
         *tail = chain_incr(acc, amount, tok);
@@ -797,7 +855,7 @@ static void fuse_chain(Node* n, void* data) {
         (*tail)->next = comp_fusion_if(better,
             chain_assign(acc, result, current, tok), tok);
     } else {
-        Node* test = predicate.fn ? chain_inline(predicate.body, predicate.fn, current, false) : value;
+        Node* test = matched ? matched : value;
         if (op == CHAIN_ALL) {
             Node* neg = create_node(ND_UNARY);
             neg->type = bool_type();
