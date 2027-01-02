@@ -233,14 +233,14 @@ inf</pre>
 <h3 id="search-組み込みの型">組み込みの型</h3>
 <table>
   <tr><th>型</th><th>内容</th><th>備考</th></tr>
-  <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td>組み込み定数リテラル <code>INT_MAX</code> / <code>INT_MIN</code> あり。オーバーフローは debug では位置つきで停止、提出では未定義。巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code>（§15）</td></tr>
-  <tr><td><code>inf</code></td><td>飽和する無限大を持つ整数（§09）</td><td>リテラルは <code>INF</code>。演算は ±INF で飽和する</td></tr>
-  <tr><td><code>bool</code></td><td>真偽値</td><td>リテラルは <code>true</code> / <code>false</code>（短縮形 <code>T</code> / <code>F</code>）。比較や論理演算も作る（後述）</td></tr>
-  <tr><td><code>float</code></td><td>倍精度の浮動小数点数</td><td>リテラルは <code>1.5</code> / <code>1.5e-2</code>。<code>int</code> とは <code>float(n)</code> / <code>int(x)</code> で変換する（§09）</td></tr>
+  <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td>組み込み定数リテラル <code>INT_MAX</code> / <code>INT_MIN</code> あり。オーバーフローは debug では位置つきで停止、提出では未定義。巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code>（<a href="#s15">§15</a>）</td></tr>
+  <tr><td><code>inf</code></td><td>飽和する無限大を持つ整数（<a href="#search-inf">§09</a>）</td><td>リテラルは <code>INF</code>。演算は ±INF で飽和する</td></tr>
+  <tr><td><code>bool</code></td><td>真偽値</td><td>リテラルは <code>true</code> / <code>false</code>（短縮形 <code>T</code> / <code>F</code>）。比較や論理演算も作る（<a href="#search-bool-値">bool 値</a>）</td></tr>
+  <tr><td><code>float</code></td><td>倍精度の浮動小数点数</td><td>リテラルは <code>1.5</code> / <code>1.5e-2</code>。<code>int</code> とは <code>float(n)</code> / <code>int(x)</code> で変換する（<a href="#search-float">§09</a>）</td></tr>
   <tr><td><code>str</code></td><td>文字列</td><td>中身は文字コード（<code>int</code>）の配列</td></tr>
   <tr><td><code>[T]</code></td><td>配列</td><td>要素はすべて同じ型 <code>T</code></td></tr>
-  <tr><td><code>[i32]</code> / <code>[u8]</code></td><td>詰めた配列</td><td>要素を 4 バイト / 1 バイトで持つ配列（メモリの節約用。型注釈で指定する）。使い方は <code>[int]</code> と同じで、範囲外の値の書き込みは debug で停止、提出では未定義（§15）</td></tr>
-  <tr><td><code>(T, U)</code></td><td>タプル</td><td>要素の型と個数で決まる構造的な型。要素は不変。リテラルは <code>(1, "x")</code>（後述）</td></tr>
+  <tr><td><code>[i32]</code> / <code>[u8]</code></td><td>詰めた配列</td><td>要素を 4 バイト / 1 バイトで持つ配列（メモリの節約用。型注釈で指定する）。使い方は <code>[int]</code> と同じで、範囲外の値の書き込みは debug で停止、提出では未定義（<a href="#s15">§15</a>）</td></tr>
+  <tr><td><code>(T, U)</code></td><td>タプル</td><td>要素の型と個数で決まる構造的な型。要素は不変。リテラルは <code>(1, "x")</code>（<a href="#search-タプル">タプル</a>）</td></tr>
   <tr><td><code>Range</code></td><td>範囲 <code>a..b</code> の値</td><td>反復専用に近い。文字列化はできない</td></tr>
   <tr><td><code>fn(A) -&gt; B</code></td><td>関数値</td><td>関数名そのもの、ローカル関数、またはラムダ</td></tr>
   <tr><td>ユーザークラス</td><td><code>class</code> で定義した型</td><td>ジェネリクス（型と数値を合わせて16個まで）対応</td></tr>
@@ -349,7 +349,7 @@ print(f"\{x\} は {x}")</pre>
 <table>
   <tr><th>形</th><th>意味</th></tr>
   <tr><td><code>[1, 2, 3]</code></td><td>要素を並べた配列。要素の型はすべて同じでなければならない（混ぜるとエラー）</td></tr>
-  <tr><td><code>[値; 長さ]</code></td><td>同じ値で埋めた、実行時に決まる長さの配列。値が配列・タプル・<code>value class</code>（標準コンテナを含む）の場合は、各要素にそのディープコピーが入るため、<code>[[-1; w]; h]</code> や <code>[Set&lt;int&gt;()] * n</code> の各要素は独立で、一つへの書き込みが他の要素へ伝わることはない（リテラル・変数・呼び出し結果のどれでも同じ。値セマンティクスは §03）</td></tr>
+  <tr><td><code>[値; 長さ]</code></td><td>同じ値で埋めた、実行時に決まる長さの配列。値が配列・タプル・<code>value class</code>（標準コンテナを含む）の場合は、各要素にそのディープコピーが入るため、<code>[[-1; w]; h]</code> や <code>[Set&lt;int&gt;()] * n</code> の各要素は独立で、一つへの書き込みが他の要素へ伝わることはない（リテラル・変数・呼び出し結果のどれでも同じ。<a href="#value-semantics">値セマンティクス</a>）</td></tr>
   <tr><td><code>[]</code></td><td>空配列。要素の型は注釈や代入先から決まる</td></tr>
   <tr><td><code>[[1, 2], [3]]</code></td><td>配列の配列（<code>[[int]]</code>）</td></tr>
 </table>
@@ -358,7 +358,7 @@ print(f"\{x\} は {x}")</pre>
 <h3 id="search-タプル">タプル</h3>
 <p>
   要素の型と個数で同一性が決まる構造的な型です。型は <code>(int, str)</code> の形で書き、注釈・戻り値型・配列の要素型・<code>Dict</code> の型引数など、型が現れる全ての位置で使えます。
-  リテラルは <code>(式, ...)</code> で、<code>(x)</code> は従来どおりの括弧式、<code>(x,)</code> は1要素のタプル、<code>()</code> は値ではないためエラーです。要素数は最大16個までです（実装上の上限）。
+  リテラルは <code>(式, ...)</code> で、<code>(x)</code> は括弧式、<code>(x,)</code> は1要素のタプル、<code>()</code> は値ではないためエラーです。要素数は最大16個までです（実装上の上限）。
   要素は<strong>不変</strong>で、<code>t[i] = v</code> はコンパイルエラーです。添え字は定数だけが使え（<code>t[0]</code>、負数も可）、要素の型で型付けされ、範囲外はコンパイルエラーです。動的な添え字は使えないため、要素を個別に取り出すには分解代入を使います。
   <code>==</code> / <code>!=</code> は要素ごとの比較で、全要素が順序付け可能なら辞書順の <code>&lt;</code> / <code>&lt;=</code> も使えます。全要素がハッシュ可能ならハッシュが合成され、<code>Dict</code> のキーにできます。
   文字列化は <code>(1, x)</code> の形で、1要素は <code>(x,)</code> です。配列と同じ値セマンティクスで、束縛のたびにスロットがコピーされ、要素のコピーは各要素型の規則に従います（配列はディープコピー、クラス実体は参照）。
@@ -516,14 +516,14 @@ print(0b10110.popcount, 0b10110.ctz, 0.ctz, 0b10110.bit(2), 0b10110.bits)</pre>
   <tr><td>算術</td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code> <code>**</code></td><td><code>/</code> は床除算、<code>%</code> は除数と同じ符号の剰余（Python 式）。<code>**</code> は冪乗で、クラスは <code>__pow__</code> へ展開される。型ごとの意味はダンダーメソッドで定義される</td></tr>
   <tr><td>分数</td><td><code>//</code></td><td>有理数を作る演算子。<code>x // y</code> は <code>frac(x) / frac(y)</code> と等価で、結果は <a href="lib/frac.html"><code>frac</code></a>。優先順位は <code>*</code> や <code>/</code> と同じ（左結合）。被演算子は <code>int</code> と <code>frac</code> だけ。<code>int / int</code> は整数除算のまま</td></tr>
   <tr><td>比較</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code></td><td>連鎖できる（<code>0 &lt; x &lt; 10</code>）。中間の値は1回だけ評価される。配列・<code>str</code>・タプルは辞書順の <code>&lt;</code> / <code>&lt;=</code> / <code>&gt;</code> / <code>&gt;=</code> を持つ（共通部分が等しければ短い方が小さい）</td></tr>
-  <tr><td>所属</td><td><code>x in a</code> <code>x not in a</code></td><td>所属判定（下記）。<code>a.__contains__(x)</code> へ展開され、配列・<code>str</code>・<code>Dict</code> と、<code>__contains__</code> を定義したクラスに使える。優先順位は <code>==</code> と同じで、連鎖にも乗る</td></tr>
-  <tr><td>ビット</td><td><code>&amp;</code> <code>|</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> <code>~x</code></td><td><code>int</code> 同士だけ（<code>bool</code>・<code>inf</code>・クラスはエラー）。右シフトは算術シフト。シフト量が負ならエラー（定数はコンパイルエラー、実行時は実行時エラー）、64以上は左シフトが 0、右シフトが符号拡張の結果（0 か -1）になる。複合代入 <code>&amp;=</code> <code>|=</code> <code>^=</code> <code>&lt;&lt;=</code> <code>&gt;&gt;=</code> も可。優先順位は Python 準拠（下記）</td></tr>
+  <tr><td>所属</td><td><code>x in a</code> <code>x not in a</code></td><td><a href="#search-所属判定-in-not-in">所属判定</a>。<code>a.__contains__(x)</code> へ展開され、配列・<code>str</code>・<code>Dict</code> と、<code>__contains__</code> を定義したクラスに使える。優先順位は <code>==</code> と同じで、連鎖にも乗る</td></tr>
+  <tr><td>ビット</td><td><code>&amp;</code> <code>|</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> <code>~x</code></td><td><code>int</code> 同士だけ（<code>bool</code>・<code>inf</code>・クラスはエラー）。右シフトは算術シフト。シフト量が負ならエラー（定数はコンパイルエラー、実行時は実行時エラー）、64以上は左シフトが 0、右シフトが符号拡張の結果（0 か -1）になる。複合代入 <code>&amp;=</code> <code>|=</code> <code>^=</code> <code>&lt;&lt;=</code> <code>&gt;&gt;=</code> も可。優先順位は Python 準拠（<a href="#search-優先順位">優先順位の表</a>）</td></tr>
   <tr><td>論理</td><td><code>&amp;&amp;</code> <code>||</code> <code>!</code></td><td><code>&amp;&amp;</code> と <code>||</code> は短絡評価。<code>!</code> は否定。英字形 <code>and</code> / <code>or</code> / <code>not</code> もあり、意味も優先順位も記号形と完全に同じ（混在可）</td></tr>
   <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code> <code>&amp;=</code> <code>|=</code> <code>^=</code> <code>&lt;&lt;=</code> <code>&gt;&gt;=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可。分解代入 <code>c, u, v = edge[j]</code>（Pos2 / Pos3・配列を分解）も可</td></tr>
   <tr><td>増減</td><td><code>++</code> <code>--</code></td><td>後置のみ。<code>x++</code> は <code>x += 1</code> と同じで、式の値は代入後の値</td></tr>
   <tr><td>範囲</td><td><code>..</code> <code>..=</code></td><td><code>a..b</code> は半開、<code>a..=b</code> は終端を含む。昇順のみ（降順は <code>.rev</code>、間隔は <code>.step(k)</code>。<a href="#s10">§10</a>）</td></tr>
-  <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。<code>#[property]</code> を付けたメソッドは括弧を省略できる（<a href="#s07-property">§07</a>）</td></tr>
-  <tr><td>矢印</td><td><code>&lt;-</code> <code>-&gt;</code></td><td>型で解決される（下記）。連鎖はエラー</td></tr>
+  <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（<a href="#array-safe-index">安全添え字</a> / <a href="#array-slice">スライス</a>）。<code>#[property]</code> を付けたメソッドは括弧を省略できる（<a href="#s07-property">§07</a>）</td></tr>
+  <tr><td>矢印</td><td><code>&lt;-</code> <code>-&gt;</code></td><td>型で解決される（<a href="#search-矢印演算子">矢印演算子</a>）。連鎖はエラー</td></tr>
   <tr><td>アドレス</td><td><code>&amp;x</code> <code>*p</code></td><td><code>&amp;</code> は変数・要素・フィールドのアドレスを取り、<code>*</code> はアドレス経由で読み書きする。配列のコピーを避けて関数に書き換えさせたいときの逃げ道。型が確定していてアドレスでない値への <code>*</code> はコンパイルエラー</td></tr>
   <tr><td>関数値</td><td><code>x =&gt; 式</code>、<code>(x, y) =&gt;:</code>、<code>_ * 2</code></td><td>式ラムダ、スイート本体のラムダ（呼び出し引数の中にも書ける）、プレースホルダラムダ（<a href="#s06">§06</a>）</td></tr>
 </table>
@@ -563,7 +563,7 @@ print(x, x &gt;&gt; 64, -5 &gt;&gt; 64)</pre>
   （空文字列は常に含まれます）、<code>Dict</code> はキーの有無（値ではありません）で判定します。
   優先順位は <code>==</code> と同じで、連鎖にも乗ります（<code>1 in [1, 2] in [[1, 2]]</code> のように隣同士の判定が連なります）。
   容器に <code>__contains__</code> が無い型や、値の型が合わない場合はコンパイルエラーです。
-  なお、式の位置に書く <code>in</code> は従来どおり入力（<a href="#s13">§13</a>）で、<code>for x in a</code> の <code>in</code> は for の構文です。
+  なお、式の位置に書く <code>in</code> は入力（<a href="#s13">§13</a>）で、<code>for x in a</code> の <code>in</code> は for の構文です。
 </p>
 
 <figure class="code">
@@ -590,7 +590,7 @@ true false</pre>
   <code>-2 ** 2</code> は <code>-(2 ** 2)</code> で -4 になります（指数側は <code>2 ** -1</code> のように単項マイナスを取れます）。
   int 同士は繰り返し二乗法で計算されます。debug ではオーバーフローを位置つきの「整数がオーバーフローしました」で報告し、提出モードでは検査を省きます（未定義）。
   指数が負の定数ならコンパイルエラー、実行時に決まる負の指数は 0 を返します。<code>0 ** 0</code> は 1 です。
-  クラスは <code>__pow__</code> へ展開されます。被演算子の位置の <code>**p</code> は従来どおり二重の参照外しとして解釈されます。
+  クラスは <code>__pow__</code> へ展開されます。被演算子の位置の <code>**p</code> は二重の参照外しとして解釈されます。
 </p>
 
 <figure class="code">
@@ -642,7 +642,7 @@ true false</pre>
   <tr><td><code>A -&gt; B</code></td><td><code>B.__push_front__(A)</code></td><td><code>B = A.__pop_back__()</code></td></tr>
 </table>
 <p>
-  <code>&lt;-</code> / <code>-&gt;</code> は push / pop 専用の演算子です（文頭の <code>&lt;-</code> は <code>return</code> の糖衣）。<code>int</code> 同士の <code>a &lt;- b</code> は比較ではなくコンパイルエラーです（旧来の <code>a &lt; -b</code> へのフォールバックは廃止されました）。左辺が配列の <code>a &lt;- v</code> は <code>a.append(v)</code> です。pop 側の代入先は、通常の代入先と同じ形（変数・添字・フィールド）が使え、新しい変数への束縛もできます。
+  <code>&lt;-</code> / <code>-&gt;</code> は push / pop 専用の演算子です（文頭の <code>&lt;-</code> は <code>return</code> の糖衣）。<code>int</code> 同士の <code>a &lt;- b</code> は比較ではなくコンパイルエラーです（<code>a &lt; -b</code> のつもりなら <code>&lt;</code> と <code>-</code> の間を空けます）。左辺が配列の <code>a &lt;- v</code> は <code>a.append(v)</code> です。pop 側の代入先は、通常の代入先と同じ形（変数・添字・フィールド）が使え、新しい変数への束縛もできます。
   演算子は通常メソッドを直接呼ばず、ダンダーへだけ展開されます（<a href="#s12">§12</a>）。
 </p>
 
@@ -698,7 +698,7 @@ print(a)</pre>
   関数やラムダの外にある変数は、<code>rw</code> で借りていなければ更新せず、手元に新しい変数を作ります。
   <code>x := 値</code> は型推論付きの宣言で、<code>x: 型 = 値</code> は型注釈付きの宣言です。
   どちらも現在のスコープに束縛し、外側の同名変数を隠します。右辺では宣言前の束縛が見えます。
-  ブロック内外で同じ変数を使うコードを移行するときは、ブロックの手前で変数を初期化します。
+  ブロックの内外で同じ変数を使うには、ブロックの手前で初期化します。
 </p>
 <p>
   代入は式であり、値は代入した値です。複数代入 <code>a, b = 値1, 値2</code> は、値を全部評価してから代入するので、交換がそのまま書けます。
@@ -712,7 +712,7 @@ print(a)</pre>
   分解対象の式は1回だけ評価されます。代入先は括弧でグループ化して任意の深さに入れ子にでき（<code>a, (b, c) = 1, (2, 3)</code>、グループが先頭に来る <code>(a, b) = p</code> も可）、値の個数と代入先の最上位の個数が一致する場合は一対一に対応し、グループには対応する値が再帰的に分解されます。
   <code>_</code> は捨て専用の代入先で、何回でも書けます。<code>str</code> や一般のクラスは分解できず、コンパイルエラーになります。
 </p>
-<p>
+<p id="value-semantics">
   <strong>配列は値です</strong>。配列型の値は、代入・複数代入の最終束縛・関数の戻り値・配列リテラルの要素・append の引数・添え字代入とフィールド代入の右辺・辞書への格納といった「束縛」のたびにディープコピーされます。
   そのため <code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わらず、使いまわし（エイリアス）を気にする必要はありません。
   配列、<code>str</code>、タプル、<code>value class</code>（<code>Dict</code>、<code>Set</code>、<code>Deque</code>、<code>Heap</code> を含む）は値セマンティクスを持ち、通常のクラスインスタンスは参照を共有します。関数の引数については<a href="#search-借用引数-ro-rw">借用引数</a>を参照してください。メソッドのレシーバ <code>self</code> はコピーされません（<code>sort</code> や <code>append</code> が変数そのものを書き換えるため）。
@@ -966,7 +966,7 @@ def dfs(v: int) -> int:
   <tr><td>反復</td><td><code>for 変数 in 式 ブロック</code>、<code>for 式 ブロック</code>（回数）</td><td>反復プロトコルは <a href="#s10">§10</a>。<code>else</code> を付けると、このループから <code>break</code> などで抜けなかったときだけ <code>else</code> 側が実行される（for...else。多段の脱出で通過した場合も、抜けたものとして扱う）</td></tr>
   <tr><td>反復（C 形式）</td><td><code>for (初期化; 条件; 更新) ブロック</code></td><td>括弧の中に <code>;</code> が 2 つある形。詳しくは<a href="#search-c-for">C 形式の for</a></td></tr>
   <tr><td>脱出</td><td><code>break</code>、<code>continue</code></td><td>深さ指定 <code>break N</code> / <code>continue N</code>（N 段外のループが対象。ループの段数だけを数え、一番内側が 1）も可能。糖衣として <code>!;</code>（break）と <code>^;</code>（continue）、<code>!N</code> / <code>^N</code> もある（<a href="sugar.html">糖衣集</a>）</td></tr>
-  <tr><td>表明</td><td><code>assert 条件</code></td><td>debug 実行では条件が偽なら「エラー: assert に失敗しました（main.sp: N行目）」で停止します。提出モードでは検査を省きます（§15）</td></tr>
+  <tr><td>表明</td><td><code>assert 条件</code></td><td>debug 実行では条件が偽なら「エラー: assert に失敗しました（main.sp: N行目）」で停止します。提出モードでは検査を省きます（<a href="#s15">§15</a>）</td></tr>
   <tr data-rule="R-RETURN-VOID"><td>復帰</td><td><code>return 式</code>、<code>return;</code></td><td>値は省略でき、その場合は何も返さずに戻ります（戻り型が宣言されている関数で値を省略するとエラー）。文頭の <code>&lt;- 式</code> でも書けます（<code>return</code> の糖衣。<a href="sugar.html#sugar-arrow">糖衣集</a>参照）</td></tr>
 </table>
 
@@ -996,12 +996,12 @@ print(10)</pre>
   <code>for (初期化; 条件; 更新) ブロック</code> は、C 言語の <code>for</code> と同じ形で書ける反復です。
   <code>{ 初期化; while 条件 { 本体; 更新 } }</code> と同じ意味で、ブロックは <code>{ }</code> 形式と <code>:</code> 形式のどちらでも書けます。
   括弧は必須で、3 つの部分を <code>;</code> で区切ります。初期化・更新には、代入・複合代入・<code>i++</code> / <code>i--</code>・複数代入・関数呼び出しなど、文として書けるものを書けます。
-  従来の <code>for (n):</code>（回数）や <code>for (a, b) in 式</code> のように括弧の中に <code>;</code> を含まない形は、これまでどおりの意味です。
+  <code>for (n):</code>（回数）や <code>for (a, b) in 式</code> のように括弧の中に <code>;</code> を含まない形は、C 形式ではありません。
 </p>
 <ul>
   <li data-rule="R-CFOR-FORM">初期化・条件・更新はそれぞれ省略できます。条件を省くと常に真で、<code>for (;;)</code> は無限ループです。<code>for (; i &lt; n; i++)</code> のように、初期化を省いて既存の変数から始めることもできます。</li>
   <li data-rule="R-CFOR-CONTINUE"><code>continue</code>（<code>^</code>）は<strong>更新を実行してから</strong>条件の判定へ戻ります。<code>break</code>（<code>!</code>）は更新を実行せずにループを抜けます。<code>continue N</code> / <code>break N</code> の深さ指定は、C 形式の <code>for</code> も 1 段として数えます。</li>
-  <li data-rule="R-CFOR-SCOPE">初期化で新しく束縛された変数は、条件・更新・本体から見え、ループの外では見えません（ループの外で読むとコンパイルエラー）。外側に同名の変数があるときは、通常の代入（§3）と同じくその変数を更新します。必ず新しい変数にしたいときは <code>for (i := 0; ...)</code> と書きます。</li>
+  <li data-rule="R-CFOR-SCOPE">初期化で新しく束縛された変数は、条件・更新・本体から見え、ループの外では見えません（ループの外で読むとコンパイルエラー）。外側に同名の変数があるときは、通常の代入（<a href="#s03">§03</a>）と同じくその変数を更新します。必ず新しい変数にしたいときは <code>for (i := 0; ...)</code> と書きます。</li>
   <li data-rule="R-CFOR-NO-ELSE">C 形式の <code>for</code> には <code>else</code> を付けられません（コンパイルエラー。ほかの <code>for</code> の <code>for ... else</code> とは違います）。<code>@</code> 系の糖衣もありません。</li>
 </ul>
 
@@ -1070,7 +1070,7 @@ print(s)</pre>
   <code>main</code> が無ければ、トップレベルの文そのものがプログラムで、終了コードは 0 です。
 </p>
 
-<p>
+<p id="min-max-abs">
   組み込みの <code>min(a, b, ...)</code> / <code>max(a, b, ...)</code> は可変引数（1個以上、個数の上限なし）で、
   引数のうち最も小さい / 大きい値を返します。引数は全て同じ型で、その型の順序（<code>__lt__</code>）で比べます
   （配列メソッドの <code>min()</code> / <code>max()</code> と同じ意味論）。引数は左から右へ1回ずつ評価されます。
@@ -1254,7 +1254,7 @@ print(square(3), twice(4))</pre>
   （通常の束縛コピー規則に従います）。クラスインスタンスの戻り値は参照共有のため、
   返されたインスタンスのフィールド書き換えはキャッシュ側にも見えます。
   <code>memo</code> は予約語ではないので、<code>memo = 5</code> のような変数名や <code>def memo(...)</code> のような関数名にも使えます。
-  以前の <code>memo def</code> と <code>memo :名前(...)</code> は廃止しました。書くと、<code>#[memo]</code> を使うよう案内するコンパイルエラーになります。
+  <code>memo def</code> / <code>memo :名前(...)</code> という形はありません。書くと、<code>#[memo]</code> を使うよう案内するコンパイルエラーになります。
 </p>
 
 <figure class="code">
@@ -1328,7 +1328,7 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   <tr><td><code>(x: int, y: str) =&gt; 式</code> / <code>($a: [int]) =&gt; a.sum()</code></td><td>引数に型注釈・読み取り専用借用（<code>$</code> / <code>ro</code>、<code>rw</code> は不可）を付けた式ラムダ</td></tr>
   <tr><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>() -&gt; [int] =&gt; []</code> / <code>() -&gt; void =&gt; 式</code></td><td>戻り値の型注釈つき式ラムダ</td></tr>
   <tr><td><code>(x, y) =&gt;:</code>（次行インデント）</td><td>スイート本体の複数文ラムダ。明示的な <code>return</code> のみで値を返す。代入右辺・<code>return</code>・文末尾・呼び出し引数の中で使用可</td></tr>
-  <tr><td><code>_ * 2</code> / <code>_1 + _2</code></td><td>プレースホルダラムダ（下記）</td></tr>
+  <tr><td><code>_ * 2</code> / <code>_1 + _2</code></td><td>プレースホルダラムダ（<a href="#placeholder">プレースホルダ</a>）</td></tr>
 </table>
 <p>
   <code>=&gt;</code> ラムダの引数は外側の同名変数を常に覆い隠します（外側に同名変数があっても構文は変わりません）。
@@ -1338,7 +1338,7 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   <code>if</code> / <code>while</code> / <code>for</code> / <code>match</code> の頭の式の中にも書けないので、先に変数へ代入してください。
   スイート本体では <code>def</code> と同じく末尾の式は戻り値にならず、明示的な <code>return</code> が必要です。
 </p>
-<p>
+<p id="placeholder">
   プレースホルダ <code>_</code> / <code>_1</code> .. <code>_6</code> を含む式は、その式全体がラムダになります
   （<code>_</code> は第1引数で <code>_1</code> の別名。引数の個数は現れた最大の番号で決まります）。
   呼び出しの引数（<code>SegTree(a, n + 1, min(_1, _2))</code>、<code>xs.map(abs(_))</code>、<code>xs.map((_ + 1) * 2)</code>、<code>xs.map(b[_])</code>、<code>xs.map((_, _ + 1))</code>、<code>xs.map(f"{_}")</code> など）、<code>fn</code> 型注釈つきの束縛、
@@ -1351,7 +1351,7 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   プレースホルダラムダ同士の入れ子（<code>xss.map(_.map(_ + 1))</code>）はエラーになり、外側を <code>=&gt;</code> で書く形（<code>xss.map(xs =&gt; xs.map(_ + 1))</code>）を案内します。
   プレースホルダラムダの中では代入式は使えません（<code>x =&gt; ...</code> / <code>x =&gt;:</code> を使います）。
   既に束縛されている <code>_</code> / <code>_1</code> は通常の変数として扱われ、ラムダ化されません
-  （分解代入の破棄や入力の破棄先 <code>&gt;&gt; _</code> も従来どおりです）。
+  （分解代入の破棄や入力の破棄先 <code>&gt;&gt; _</code> は通常どおり使えます）。
   束縛済みの同名変数とプレースホルダが同じ式に混ざる場合は、添字や呼び出し引数の中など
   ネストした位置にあってもエラーになります（同名の変数は名前を変えてください）。
 </p>
@@ -1368,9 +1368,8 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
 </p>
 
 <p>
-  旧ラムダ構文は廃止されました。旧矢印ラムダは <code>=&gt;</code> に書き換えます。
-  <code>fn</code> で始まる旧リテラルは、式1つなら <code>=&gt;</code>、複数文なら <code>=&gt;:</code> とインデントした本体で書きます。
-  複数文のラムダは呼び出し引数の中にも直接書けます（<a href="#s06-call-arg-lambda">下記</a>）。関数型は <code>fn(A) -&gt; R</code> と書きます。
+  <code>-&gt;</code> を使うラムダと <code>fn</code> で始まるリテラルは書けません（コンパイルエラーが <code>=&gt;</code> / <code>=&gt;:</code> を案内します）。
+  複数文のラムダは呼び出し引数の中にも直接書けます（<a href="#s06-call-arg-lambda">呼び出し引数の中の複数文ラムダ</a>）。関数型は <code>fn(A) -&gt; R</code> と書きます。
 </p>
 
 <figure class="code">
@@ -1606,7 +1605,7 @@ def f(x: int) -&gt; int:
   トップレベルにだけ書け、バリアントは名前だけか、括弧で型を並べたフィールド付き（1つのバリアントに32個まで）です。
   先頭の <code>|</code> は省略できます。型パラメータも付けられます（<code>enum Option&lt;T&gt;: Some(T) | None</code>）。
   値はバリアント名で作ります（<code>Circle(2)</code>、フィールドが無ければ <code>Empty</code> だけ）。
-  <code>enum</code> / <code>match</code> / <code>case</code> は文脈キーワードで、変数名などにも使えます（§14）。
+  <code>enum</code> / <code>match</code> / <code>case</code> は文脈キーワードで、変数名などにも使えます（<a href="#search-キーワード">§14</a>）。
   列挙型の値は <code>print</code> できず、<code>match</code> で取り出します。
 </p>
 <p>
@@ -1656,7 +1655,7 @@ match x:
   型引数は注釈の中に <code>Pair&lt;int, str&gt;</code> と書けるほか、構築式そのものにも <code>Pair&lt;int, str&gt;(42, "x")</code> のように書けます（入れ子も可）。
   明示した型引数が期待型と矛盾する場合はエラーになります。
   とくに <code>Dict</code> は、注釈などの期待型か、構築時の型引数の明示が必須です（ファクトリの引数だけではキーの型が決まりません）。
-  <code>Deque</code> はどちらも無ければ要素型が <code>int</code> になるため、注釈なしでも構築できます（§11）。
+  <code>Deque</code> はどちらも無ければ要素型が <code>int</code> になるため、注釈なしでも構築できます（<a href="#search-deque-t-両端キュー">§11</a>）。
 </p>
 
 <figure class="code">
@@ -1752,7 +1751,7 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
 <h3 id="search-int">int</h3>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
-  <tr><td><code>__add__</code> <code>__sub__</code> <code>__mul__</code> <code>__div__</code> <code>__mod__</code></td><td>四則演算と剰余。除算・剰余は床方式（§01）</td></tr>
+  <tr><td><code>__add__</code> <code>__sub__</code> <code>__mul__</code> <code>__div__</code> <code>__mod__</code></td><td>四則演算と剰余。除算・剰余は床方式（<a href="#s02">§02</a>）</td></tr>
   <tr><td><code>__eq__</code> <code>__ne__</code> <code>__lt__</code> <code>__le__</code></td><td>比較。<code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて解決される</td></tr>
   <tr><td><code>__hash__</code></td><td>値そのもの</td></tr>
   <tr><td><code>__iter__</code></td><td><code>for i in n</code> で 0 から n−1 を反復（n が 0 以下なら0回）</td></tr>
@@ -1779,7 +1778,7 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
 </table>
 <p>
   配列の要素型にもでき、<code>[INF; n]</code> や <code>[INF] * (n + 1)</code> から要素型が推論されます。<code>sum</code>（飽和加算）・<code>min</code>・<code>max</code>・<code>sort</code> がそのまま使えます。
-  ゼロ値は有限の 0 です。なお、自分で変数 <code>INF</code> を定義していたプログラムでは <code>INF</code> がリテラルとして解釈されるようになります（<code>true</code> / <code>false</code> と同じ扱い）。
+  ゼロ値は有限の 0 です。<code>INF</code> はリテラルなので、同じ名前の変数には代入できません（<code>true</code> / <code>false</code> と同じ扱い）。
   番兵に加減算が入る場面（DP や区間加算＋区間 min の <code>LazySegTree</code> など）には <code>INF</code>（<code>inf</code> 型）、番兵への演算がなく <code>int</code> のまま最速で扱いたい場面（純粋な区間 min/max の <code>SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))</code> など）には <code>INT_MAX</code> / <code>INT_MIN</code> を使い分けます。
 </p>
 
@@ -1800,7 +1799,7 @@ print(dp[1], dp[2], dp[1] + INF)</pre>
 <p>
   倍精度の浮動小数点数です。リテラルは <code>1.5</code> や <code>1.5e-2</code> のように小数点か指数を含む形です。
   <code>float(n)</code> で <code>int</code> から、<code>int(x)</code> で <code>float</code> から（0 の方向へ切り捨てて）変換します。
-  入力は <code>in&lt;float&gt;</code> で読みます（§13）。
+  入力は <code>in&lt;float&gt;</code> で読みます（<a href="#search-型に従う入力">§13</a>）。
 </p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
@@ -1839,8 +1838,8 @@ true true
   <tr><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）</td></tr>
   <tr><td><code>s[i]</code>（<code>__getitem__</code>）</td><td>i 番目の文字だけからなる長さ1の <code>str</code> を返す。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー</td></tr>
   <tr><td><code>s[i] = v</code>（<code>__setitem__</code>）</td><td>i 番目の文字を <code>v</code> の先頭の文字で置き換える。負の添え字は末尾から数える。<code>i</code> の範囲外と <code>v</code> が空文字列の場合は実行時エラー（<code>for</code> の書き戻しは空文字列なら何もしない）。<code>v</code> が <code>str</code> 以外ならコンパイルエラー。通常構文の書き込み前に受け手を複製して付け替えるため、リテラルや別名などの共有先は変わらない（評価順は右辺 → 対象 → 添え字 → 格納。ただし <code>__setitem__</code> の直接呼び出しは複製を通らない）。スライスへの代入 <code>s[i:j] = v</code> はコンパイルエラー</td></tr>
-  <tr><td><code>s?[i]</code></td><td>安全添え字（配列の節を参照）。要素は通常の <code>s[i]</code> と同じ</td></tr>
-  <tr><td><code>s[i:j]</code>（スライス）</td><td>i 以上 j 未満の部分文字列（新しい <code>str</code>）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める（配列の節のスライスを参照）</td></tr>
+  <tr><td><code>s?[i]</code></td><td>安全添え字（<a href="#array-safe-index">配列の安全添え字</a>）。要素は通常の <code>s[i]</code> と同じ</td></tr>
+  <tr><td><code>s[i:j]</code>（スライス）</td><td>i 以上 j 未満の部分文字列（新しい <code>str</code>）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める（<a href="#array-slice">配列のスライス</a>）</td></tr>
   <tr><td><code>s * n</code>（<code>__mul__</code>）</td><td><code>s</code> を <code>n</code> 回繰り返した新しい文字列。<code>n</code> が 0 以下なら空文字列。逆向きの <code>n * s</code> は書けない</td></tr>
   <tr><td><code>starts_with(t)</code> / <code>ends_with(t)</code></td><td><code>t</code> で始まる／終わるかどうか</td></tr>
   <tr><td><code>find(t)</code></td><td><code>t</code> が最初に現れる位置。無ければ <code>-1</code>。空の <code>t</code> は 0</td></tr>
@@ -1943,9 +1942,9 @@ A ab</pre>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>len</code></td><td>要素数</td></tr>
-  <tr><td><code>a[i]</code></td><td>要素の読み書き。添え字の許可範囲は -長さ..長さ-1（下記）。長さ 0 の配列への添え字は全てエラー</td></tr>
-  <tr><td><code>a?[i][j]...</code></td><td>安全添え字（下記）。全段の範囲を検査する読み取り専用の形</td></tr>
-  <tr><td><code>a[i:j]</code>（スライス）</td><td>i 以上 j 未満の部分配列（要素をコピーした新しい配列）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める（下記）</td></tr>
+  <tr><td><code>a[i]</code></td><td>要素の読み書き。添え字の許可範囲は -長さ..長さ-1（<a href="#array-index">添え字の範囲</a>）。長さ 0 の配列への添え字は全てエラー</td></tr>
+  <tr><td><code>a?[i][j]...</code></td><td><a href="#array-safe-index">安全添え字</a>。全段の範囲を検査する読み取り専用の形</td></tr>
+  <tr><td><code>a[i:j]</code>（スライス）</td><td>i 以上 j 未満の部分配列（要素をコピーした新しい配列）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める（<a href="#array-slice">スライス</a>）</td></tr>
   <tr><td><code>__add__</code></td><td>連結した新しい配列</td></tr>
   <tr><td><code>__mul__</code></td><td><code>a * n</code> で n 回繰り返した新しい配列。要素が配列なら、各繰り返しは独立した複製になる（<code>[[-1] * w] * h</code> の行同士は共有されない）</td></tr>
   <tr><td><code>__eq__</code> / <code>__ne__</code></td><td>中身の比較</td></tr>
@@ -1962,37 +1961,37 @@ A ab</pre>
   <tr><td><code>cumsum()</code></td><td>先頭から <code>+</code> で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要</td></tr>
   <tr><td><code>scan(f)</code></td><td>先頭要素を種に <code>f(前の結果, 次の要素)</code> を左から適用した途中結果の新しい配列。空配列は空</td></tr>
   <tr><td><code>pop()</code></td><td>末尾の要素を取り除いて返す（破壊的）。括弧は省略できず、無印引数（読み取り専用）の配列には呼べない。容量は保たれ、<code>sum(l..r)</code> のキャッシュも無効化される。空の配列では実行時エラー「エラー: 空の配列の pop はできません」（debug では標準ライブラリ内の位置と呼び出し元の行つき、提出では位置なし）</td></tr>
-  <tr><td><code>sort_by(key)</code> / <code>sorted_by(key)</code></td><td>キー関数 <code>key</code> の昇順で安定ソートする（下記）。<code>sort_by</code> は破壊的、<code>sorted_by</code> は新しい配列を返す。<code>key</code> は要素ごとに先頭から1回だけ評価</td></tr>
-  <tr><td><code>sort_with(cmp)</code> / <code>sorted_with(cmp)</code></td><td>比較関数 <code>cmp(a, b) -&gt; bool</code>（左が厳密に前なら真、C++ 式）で安定ソートする（下記）。<code>sort_with</code> は破壊的、<code>sorted_with</code> は新しい配列を返す</td></tr>
+  <tr><td><code>sort_by(key)</code> / <code>sorted_by(key)</code></td><td>キー関数 <code>key</code> の昇順で安定ソートする（<a href="#array-hof">詳細</a>）。<code>sort_by</code> は破壊的、<code>sorted_by</code> は新しい配列を返す。<code>key</code> は要素ごとに先頭から1回だけ評価</td></tr>
+  <tr><td><code>sort_with(cmp)</code> / <code>sorted_with(cmp)</code></td><td>比較関数 <code>cmp(a, b) -&gt; bool</code>（左が厳密に前なら真、C++ 式）で安定ソートする（<a href="#array-hof">詳細</a>）。<code>sort_with</code> は破壊的、<code>sorted_with</code> は新しい配列を返す</td></tr>
   <tr data-rule="R-ARRAY-SUM-EMPTY"><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。<code>[int]</code> と <code>[inf]</code> の空配列では <code>0</code> を返します（常に定義）</td></tr>
-  <tr data-rule="R-ARRAY-SUM-FN"><td><code>sum(f)</code></td><td>各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせます。中間配列は作りません。<code>f</code> の戻り型が <code>int</code> / <code>inf</code> なら空配列は <code>0</code>、それ以外は <code>sum()</code> と同じ範囲外の実行時エラーです（下記）</td></tr>
-  <tr data-rule="R-ARRAY-INDEXED-HOF"><td><code>map</code> / <code>filter</code> / <code>count_if</code> / <code>any</code> / <code>all</code> / <code>sum</code> に <code>(i, x)</code> の関数</td><td><code>fn(int, T)</code> の関数を渡すと、第 1 引数に 0 始まりの添え字、第 2 引数に要素が渡ります（下記）</td></tr>
-  <tr><td><code>sum(l..r)</code></td><td><code>[int]</code> 専用の区間和（下記）。半開区間 [l, r) の和を、累積和キャッシュで返す</td></tr>
+  <tr data-rule="R-ARRAY-SUM-FN"><td><code>sum(f)</code></td><td>各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせます。中間配列は作りません。<code>f</code> の戻り型が <code>int</code> / <code>inf</code> なら空配列は <code>0</code>、それ以外は <code>sum()</code> と同じ範囲外の実行時エラーです（<a href="#array-sum-fn">関数を渡す和</a>）</td></tr>
+  <tr data-rule="R-ARRAY-INDEXED-HOF"><td><code>map</code> / <code>filter</code> / <code>count_if</code> / <code>any</code> / <code>all</code> / <code>sum</code> に <code>(i, x)</code> の関数</td><td><code>fn(int, T)</code> の関数を渡すと、第 1 引数に 0 始まりの添え字、第 2 引数に要素が渡ります（<a href="#array-indexed-hof">添え字を受ける関数</a>）</td></tr>
+  <tr><td><code>sum(l..r)</code></td><td><code>[int]</code> 専用の区間和（<a href="#array-range-sum">区間和</a>）。半開区間 [l, r) の和を、累積和キャッシュで返す</td></tr>
   <tr><td><code>min()</code> / <code>max()</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では実行時エラー「空の配列の min は取れません」（max も同様）</td></tr>
-  <tr><td><code>min_by(key)</code> / <code>max_by(key)</code></td><td>キー関数 <code>key</code> の値が最小・最大の要素（下記）。同点時は先に現れた要素。空の配列では <code>min()</code> / <code>max()</code> と同じ実行時エラー</td></tr>
-  <tr><td><code>any(pred)</code> / <code>all(pred)</code></td><td><code>pred</code> を満たす要素が1つ以上あるか / 全要素が満たすか（短絡評価、下記）。空配列では <code>any</code> が <code>false</code>、<code>all</code> が <code>true</code></td></tr>
+  <tr><td><code>min_by(key)</code> / <code>max_by(key)</code></td><td>キー関数 <code>key</code> の値が最小・最大の要素（<a href="#array-hof">詳細</a>）。同点時は先に現れた要素。空の配列では <code>min()</code> / <code>max()</code> と同じ実行時エラー</td></tr>
+  <tr><td><code>any(pred)</code> / <code>all(pred)</code></td><td><code>pred</code> を満たす要素が1つ以上あるか / 全要素が満たすか（短絡評価、<a href="#array-hof">詳細</a>）。空配列では <code>any</code> が <code>false</code>、<code>all</code> が <code>true</code></td></tr>
   <tr><td><code>any()</code> / <code>all()</code></td><td>引数なし版。要素自体が真とみなせるものが1つ以上あるか / 全要素が真とみなせるか。括弧を省略して <code>a.any</code> / <code>a.all</code> とも書ける</td></tr>
-  <tr><td><code>count_if(pred)</code></td><td><code>pred</code> を満たす要素の個数（下記）</td></tr>
-  <tr><td><code>find_if(pred)</code></td><td><code>pred</code> を満たす最初の要素の0始まり添字（短絡評価、下記）。見つからなければ <code>-1</code></td></tr>
-  <tr><td><code>map(f)</code> / <code>filter(pred)</code></td><td>各要素へ <code>f</code> を適用した新しい配列 / <code>pred</code> を満たす要素だけを集めた新しい配列（下記）</td></tr>
+  <tr><td><code>count_if(pred)</code></td><td><code>pred</code> を満たす要素の個数（<a href="#array-hof">詳細</a>）</td></tr>
+  <tr><td><code>find_if(pred)</code></td><td><code>pred</code> を満たす最初の要素の0始まり添字（短絡評価、<a href="#array-hof">詳細</a>）。見つからなければ <code>-1</code></td></tr>
+  <tr><td><code>map(f)</code> / <code>filter(pred)</code></td><td>各要素へ <code>f</code> を適用した新しい配列 / <code>pred</code> を満たす要素だけを集めた新しい配列（<a href="#array-hof">詳細</a>）</td></tr>
   <tr><td><code>count(v)</code></td><td><code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code>（<code>__eq__</code> があればそれ、無ければ同一性）で判定する</td></tr>
   <tr><td><code>__contains__(v)</code></td><td><code>v</code> と等しい要素があるかどうか（演算子 <code>v in a</code> の実体）。等しさは <code>count</code> と同じく要素型の <code>==</code> で判定する</td></tr>
   <tr><td><code>__str__</code></td><td>要素を空白区切りで並べた文字列。入れ子の配列も平らに並ぶ</td></tr>
-  <tr><td><code>append(v)</code></td><td>末尾に要素を足す（下記）。戻り値は新しい要素数</td></tr>
+  <tr><td><code>append(v)</code></td><td>末尾に要素を足す（<a href="#array-append">append</a>）。戻り値は新しい要素数</td></tr>
 </table>
-<p>
+<p id="array-append">
   <code>append</code> は prelude のメソッドではなく、コンパイラが処理する組み込み操作です（メソッドでは呼び出し元の変数を付け替えられないため）。
   対象にできるのは、変数・フィールド・配列の要素など、スロットを持つ場所だけです（<code>(a + b).append(x)</code> のような一時値への append はエラー）。
-  配列は値なので（§03）、append の効果は対象の変数・フィールド・要素そのものにだけ及びます。他の変数が同じ配列を持っていることはなく、引数として渡した先での append も呼び出し元には伝わりません。
+  配列は値なので（<a href="#value-semantics">§03</a>）、append の効果は対象の変数・フィールド・要素そのものにだけ及びます。他の変数が同じ配列を持っていることはなく、引数として渡した先での append も呼び出し元には伝わりません。
   内部では容量を持ち、容量を超える append では新しいブロックへ移して対象だけが付け替わります。作りたての配列は容量＝要素数なので、最初の append は必ず付け替えになります。配列の <code>+=</code> で伸ばした配列は、<code>append</code> で伸ばした場合と同じく余りの容量を持ちます。
 </p>
-<p>
+<p id="array-index">
   <strong>添え字の範囲</strong>: 通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から <code>n - 1</code> までです。
   負の添え字は末尾から数え（<code>a[-1]</code> は最後の要素、<code>a[-n]</code> は先頭の要素）、読み書きのどちらでも同じです。
   範囲外の添え字はエラーになります（添え字と長さがともに定数ならコンパイル時、それ以外は実行時）。長さ 0 の配列では全ての添え字が範囲外です。
   何周も回す繰り返しが要る場合は <code>a[i % a.len]</code> と明示的に書いてください。
   入れ子の配列では段ごとに判定され、座標添え字 <code>a[p]</code> も成分ごとに判定されます。範囲外を値として判定したい場合は安全添え字を使ってください。
-  <code>str</code> の添え字 <code>s[i]</code> も同じ規則です（文字列の節を参照）。
+  <code>str</code> の添え字 <code>s[i]</code> も同じ規則です（<a href="#search-str">str の節</a>）。
 </p>
 <p>
   <strong>大きすぎる配列</strong>: 配列の生成（<code>[0] * n</code> や内包表記）、繰り返し、コピー、連結、<code>append</code> で要素数やバイト数の計算があふれるか、
@@ -2018,7 +2017,7 @@ print(a[2])</pre>
 20
 99</pre>
 </figure>
-<p>
+<p id="array-safe-index">
   <strong>安全添え字</strong> <code>a?[i][j]...</code> は、範囲チェックつきの読み取りです。対象の直後に <code>?</code> を1回だけ置き、後ろに通常の添え字の連鎖を続けます。
   単独で書くと「連鎖の全段とも範囲内（0 &lt;= 添え字 &lt; その段の長さ）か」を表す <code>bool</code> になります。
   比較（<code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>）の直接の被演算子として書くと、どこかの段で範囲外なら比較全体が <code>false</code>（<code>!=</code> でも <code>false</code>）になり、全段範囲内なら要素同士の通常の比較になります。
@@ -2044,7 +2043,7 @@ false
 true
 false</pre>
 </figure>
-<p>
+<p id="array-slice">
   <strong>スライス</strong> <code>x[i:j]</code> は、配列と <code>str</code> の部分を取り出す読み取り専用の形です（糖衣集にも記載）。
   i 以上 j 未満の部分を、要素をコピーした新しい配列／新しい文字列として返し、元の値は変わりません。
   端は省略でき（<code>x[i:]</code>、<code>x[:j]</code>、<code>x[:]</code>）、負の添え字は末尾から数え、範囲外の境界は端に丸められます。
@@ -2117,14 +2116,14 @@ apple banana cherry
 applebananacherry</pre>
 </figure>
 
-<p>
+<p id="array-indexed-hof">
   <strong>添え字を受ける関数</strong> <code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>sum</code> は、
   要素だけを受ける関数と、<code>(添え字, 要素)</code> を受ける 2 引数の関数のどちらも取れます。どちらになるかは関数の引数の個数で決まります。
 </p>
 <ul>
   <li>ラムダ（<code>a.filter((i, x) =&gt; i % 2 == 0)</code>、<code>(i, x) =&gt;:</code>）と、関数名・関数型の値（<code>a.map(f)</code>）が使えます。引数の型は推論します。同じ名前に 1 引数と 2 引数の定義があり、1 引数版が要素を受けられるなら、1 引数版を使います。</li>
   <li>プレースホルダは番号の最大が引数の個数です。<code>a.map(_1 + _2)</code> は <code>(i, x) =&gt; i + x</code> です。<code>_</code> や <code>_1</code> だけの式は 1 引数なので、<code>_1</code> は要素を指します。</li>
-  <li><code>a.sum(_)</code> や <code>a.sum(_2)</code> のような単独のプレースホルダは、区間和の範囲と読みます（下記の <code>sum(f)</code> と同じ）。</li>
+  <li><code>a.sum(_)</code> や <code>a.sum(_2)</code> のような単独のプレースホルダは、区間和の範囲と読みます（<a href="#array-sum-fn"><code>sum(f)</code></a> と同じ）。</li>
   <li>添え字は、そのメソッドを呼んだ配列での位置です。<code>a.filter(p).map((i, x) =&gt; i)</code> の <code>i</code> は絞り込んだ後の位置です。</li>
 </ul>
 
@@ -2143,7 +2142,7 @@ print(a.any((i, x) =&gt; x == i), a.all((i, x) =&gt; x &gt; i), a.sum((i, x) =&g
 false false 57</pre>
 </figure>
 
-<p>
+<p id="array-range-sum">
   <strong>区間和</strong> <code>a.sum(l..r)</code> は、<code>[int]</code> の半開区間 [l, r) の和です。
   初回の呼び出しで累積和を構築し、以降の区間和は O(1) で返ります。
   配列の要素代入・append・sort などで中身が変わるとキャッシュは自動で無効化され、次回の呼び出しで再構築されます（手動の更新は不要です）。
@@ -2153,7 +2152,7 @@ false false 57</pre>
   要素のアドレスを取る（<code>&amp;a[i]</code>）など、キャッシュの無効化を追えない書き換え経路ができた配列では、以降の区間和は直接計算に切り替わります（値は常に正しく、速度だけが変わります）。
 </p>
 
-<p>
+<p id="array-sum-fn">
   <strong>関数を渡す和</strong> <code>a.sum(f)</code> は <code>a.map(f).sum</code> と同じ値を、中間配列を作らずに1回の走査で求めます。
   <code>f</code> にはプレースホルダ式（<code>a.sum(_ * _)</code>、<code>a.sum(_.len)</code>）、ラムダ（<code>a.sum(x =&gt; x * x)</code>、複数行の形も可）、
   関数名や関数型の値（<code>a.sum(sq)</code>）を渡せます。<code>a.filter(p).sum(f)</code> のようにつなげた場合も、
@@ -2203,7 +2202,7 @@ print(a.sum(1..=2))</pre>
 5</pre>
 </figure>
 
-<p>
+<p id="array-hof">
   <strong>関数を受ける配列メソッド</strong>: <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> はいずれも、プレースホルダ（<code>_ * 2</code>、<code>_1 &gt; _2</code>）、<code>=&gt;</code> ラムダ、名前付き関数のいずれでも渡せます。破壊的な <code>sort_by</code> / <code>sort_with</code> は読み取り専用借用（<code>ro</code>）の配列には呼べず、その他の読み取り専用メソッドは <code>ro</code> 配列にも呼べます。
 </p>
 <ul>
@@ -2461,7 +2460,7 @@ a</pre>
   型を引数として渡す <code>q = Deque([int])</code> でも、同じ規則でファクトリを補います。
   関数型など、要素型のゼロ値を合成できない場合はファクトリを明示してください。
   出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、
-  公開メソッドはその薄いラッパーです。矢印演算子（§02）でも出し入れできます。
+  公開メソッドはその薄いラッパーです。矢印演算子（<a href="#search-矢印演算子">§02</a>）でも出し入れできます。
   内部フィールド <code>buf</code> / <code>head</code> / <code>n</code> は <code>private</code> です。
   <span data-rule="R-EMPTY-DEQUE">空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは契約違反です（デバッグ実行では位置つきで停止、提出モードでは未定義）。</span>
 </p>
@@ -2550,8 +2549,8 @@ print(y, q.to_array())</pre>
 <p>
   最も小さい要素を取り出す優先度付きキューです（<code>value class</code>）。<code>Heap&lt;Pos2&gt;()</code>、<code>h: Heap&lt;int&gt; = Heap()</code> で作り、
   順序は要素型の <code>__lt__</code> で決まります。<code>Heap&lt;T&gt;(key)</code> で <code>key</code> の値の小さい順に変えられます（<code>Heap&lt;int&gt;(-_)</code> は大きい順）。
-  出し入れの実体は <code>__push_back__</code> / <code>__pop_front__</code> で、矢印演算子（§02）でも出し入れできます。
-  空のときに <code>pop</code> / <code>peek</code> を呼ぶのは契約違反です（§15。デバッグ実行では位置つきで停止、提出モードでは未定義）。
+  出し入れの実体は <code>__push_back__</code> / <code>__pop_front__</code> で、矢印演算子（<a href="#search-矢印演算子">§02</a>）でも出し入れできます。
+  空のときに <code>pop</code> / <code>peek</code> を呼ぶのは契約違反です（<a href="#s15">§15</a>。デバッグ実行では位置つきで停止、提出モードでは未定義）。
   詳しい仕様は<a href="lib/heap.html">Heap</a>のページにあります。
 </p>
 <table>
@@ -2578,7 +2577,7 @@ print(y, q.to_array())</pre>
 <p>
   登録した異なる値を昇順に持ち、値と番号（0 始まりの順位）を相互に引く <code>value class</code> です。要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。
   <code>Compress(a)</code> は配列から一度で作り、<code>Compress&lt;int&gt;()</code> は空で作って <code>add</code> / <code>add_all</code> のあとに <code>build()</code> で確定します。
-  値を足してから <code>build()</code> するまでに問い合わせると実行時エラーです。配列を番号へ置き換えるだけなら <code>a.compress</code>（§09）が速く済みます。
+  値を足してから <code>build()</code> するまでに問い合わせると実行時エラーです。配列を番号へ置き換えるだけなら <code>a.compress</code>（<a href="#search-配列-t">§09</a>）が速く済みます。
   詳しい仕様は<a href="lib/compress.html">Compress</a>のページにあります。
 </p>
 <table>
@@ -2597,7 +2596,7 @@ print(y, q.to_array())</pre>
   いずれも <code>value class</code> です。<code>ModInt&lt;M&gt;</code> は任意の定数法 <code>M</code> の剰余クラスで、<code>mint99</code>（<code>ModInt&lt;998244353&gt;</code>）と <code>mint17</code>（<code>ModInt&lt;1000000007&gt;</code>）はその別名です。
   四則・<code>**</code>（負の指数は逆元経由）・<code>==</code> / <code>!=</code> が使え、<code>mint99</code> / <code>mint17</code> は <code>int</code> との混合演算も両方向とも書けます。
   割り算と <code>inv</code> は法が素数であることが前提で、0 での割り算と 0 の逆元は実行時エラーです。また演算途中の積が符号付き <code>int</code> に収まる範囲で使います。
-  <code>frac</code> は常に既約に正規化した有理数で、<code>//</code> 演算子（§02）でも作れます。桁あふれは実行時エラーです。
+  <code>frac</code> は常に既約に正規化した有理数で、<code>//</code> 演算子（<a href="#s02">§02</a>）でも作れます。桁あふれは実行時エラーです。
   詳しい仕様は<a href="lib/modint.html">ModInt</a>・<a href="lib/mint99.html">mint99</a>・<a href="lib/mint17.html">mint17</a>・<a href="lib/frac.html">frac</a>のページにあります。
 </p>
 <table>
@@ -2616,7 +2615,7 @@ print(y, q.to_array())</pre>
 <h3 id="search-pos2-pos3-座標">Pos2 / Pos3 — 座標</h3>
 <p>
   グリッド上の座標を表すクラスです。<code>Pos2</code> はフィールド <code>x: int</code>、<code>y: int</code>、<code>Pos3</code> はそれに <code>z: int</code> を加えたものを持ちます。
-  どちらも次元を数値の型引数に取る1つのクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos2</code> と <code>Pos&lt;2&gt;</code>、<code>Pos3</code> と <code>Pos&lt;3&gt;</code> は同じ型です（§08）。
+  どちらも次元を数値の型引数に取る1つのクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos2</code> と <code>Pos&lt;2&gt;</code>、<code>Pos3</code> と <code>Pos&lt;3&gt;</code> は同じ型です（<a href="#search-型の別名">§08</a>）。
   次元の違う座標どうしの演算・比較・代入はコンパイルエラーになります。<code>N</code> は 2 か 3 だけです。
   式の位置で <code>{1, 2}</code> と書くと <code>Pos2</code>、<code>{1, 2, 3}</code> と書くと <code>Pos3</code> のリテラルになります（糖衣集の「式の糖衣」参照）。<code>(1, 2)</code> はタプルであり、座標ではありません。
   要素ごとの <code>+</code> / <code>-</code>、<code>int</code> とのスカラー倍 <code>*</code>、等価性 <code>==</code> / <code>!=</code>、辞書順の <code>&lt;</code> / <code>&lt;=</code>（x、次に y、次に z の順で比較）、添字 <code>p[0]</code>（x が 0）を備え、
@@ -2682,7 +2681,7 @@ for d in DIR4 {
   <tr><td><code>__hash__() -&gt; int</code></td><td><code>Dict</code> のキー</td><td><code>__eq__</code> と対で実装する。<code>Dict</code> は <code>__hash__</code> の無い型をキーにできない</td></tr>
   <tr><td><code>__bool__() -&gt; bool</code></td><td>条件（<code>if</code> / <code>while</code> の条件、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code> の被演算子）</td><td>クラス・配列・文字列を条件に使うとその結果で判定する。無いクラスを条件に使うのはコンパイルエラー。<code>str</code>・配列・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」で実装されている</td></tr>
   <tr><td><code>__str__() -&gt; str</code></td><td><code>print</code> / <code>&lt;&lt;</code> / f-string / <code>eprint</code> での文字列化</td><td>無ければ出力時にエラー（<code>Range</code> や <code>Dict</code> はこちら）。文字列連結での自動変換はない</td></tr>
-  <tr><td><code>__read__() -&gt; クラス名</code></td><td>入力 <code>in&lt;T&gt;</code>（§13）</td><td><code>self</code> を取らない。値を読み取って返す。<code>value class</code> でも定義すれば自動生成より優先される</td></tr>
+  <tr><td><code>__read__() -&gt; クラス名</code></td><td>入力 <code>in&lt;T&gt;</code>（<a href="#search-型に従う入力">§13</a>）</td><td><code>self</code> を取らない。値を読み取って返す。<code>value class</code> でも定義すれば自動生成より優先される</td></tr>
   <tr><td><code>__getitem__(i)</code> / <code>__setitem__(i, v)</code></td><td><code>a[i]</code> の読み書き、複合代入の対象</td><td>添字の型は任意（辞書のキーは任意の型）</td></tr>
   <tr><td><code>__at__(i) -&gt; rw V</code></td><td><code>x[i][j] = v</code> などの書き込み先</td><td><code>self</code> の中の場所を返す。<code>-&gt; rw</code> を書けるのはこのメソッドだけ</td></tr>
   <tr><td><code>__iter__() -&gt; イテレータ</code></td><td><code>for x in obj</code></td><td>イテレータ側は <code>__has_next__() -&gt; bool</code> と <code>__next__()</code> を実装。任意で <code>__set_current__(v)</code>（ループ変数の書き戻し）</td></tr>
@@ -2691,7 +2690,7 @@ for d in DIR4 {
 </table>
 <p>
   これ以外に、prelude のクラスが内部で使う <code>__spell_*</code> 始まりの基盤関数がありますが、利用側のコードから直接使うものではありません。
-  型変換は自動的には行われません（<code>"a" + 1</code> のような <code>str + int</code> は1バイト文字列の文字演算（§09）で、変換ではありません。長さ1以外の文字列なら実行時エラーです。数値を文字列にするには <code>x.__str__()</code> と明示します）。
+  型変換は自動的には行われません（<code>"a" + 1</code> のような <code>str + int</code> は1バイト文字列の文字演算（<a href="#search-str">§09</a>）で、変換ではありません。長さ1以外の文字列なら実行時エラーです。数値を文字列にするには <code>x.__str__()</code> と明示します）。
   出力用の <code>print</code> は、引数を自動で文字列化します。
 </p>
 
@@ -2751,14 +2750,14 @@ for d in DIR4 {
   <tr><td><code>str</code></td><td>空白区切りのトークンを1つ</td></tr>
   <tr><td>タプル</td><td>要素を左から順に</td></tr>
   <tr><td><code>value class</code></td><td>フィールドを宣言順に。<code>__init__</code> がある場合は、フィールドを宣言順に受け取るものを通して作る（<code>mint99</code> の剰余や <code>frac</code> の約分が効く。<code>frac</code> は分子と分母の2つを読む）</td></tr>
-  <tr><td><code>__read__</code> を持つクラス</td><td><code>__read__</code> を呼ぶ（下記）</td></tr>
+  <tr><td><code>__read__</code> を持つクラス</td><td><code>__read__</code> を呼ぶ（<a href="#user-read">自作の型の読み方</a>）</td></tr>
 </table>
 <p>
   配列を含むタプルや値クラス、<code>__read__</code> の無い通常の <code>class</code>、<code>Dict</code> などのコンテナはコンパイルエラーです。
   float と混ざる式（<code>x * in</code>、<code>x += in</code>、<code>float(in)</code>）の <code>in</code> は、整数として黙って読まないようにコンパイルエラーになります。
   <code>in&lt;float&gt;</code> か <code>in&lt;int&gt;</code> と書いてください。
 </p>
-<p>
+<p id="user-read">
   自作の型の読み方は、<code>self</code> を取らない <code>def __read__() -&gt; クラス名</code> で定義します。<code>value class</code> でも定義すればこちらが優先されます。
 </p>
 
@@ -2911,7 +2910,7 @@ print(a[1])</pre>
 <table>
   <tr><th>関数</th><th>内容</th></tr>
   <tr><td><code>args() -&gt; [str]</code></td><td>コマンドライン引数全体。<code>[0]</code> はプログラム名（起動されたときの文字列そのまま）</td></tr>
-  <tr><td><code>read_file(path: str) -&gt; FileData</code></td><td>ファイル全体を読む。結果の意味は §11</td></tr>
+  <tr><td><code>read_file(path: str) -&gt; FileData</code></td><td>ファイル全体を読む。結果の意味は <a href="#search-filedata-read_file-の結果">§11</a></td></tr>
   <tr><td><code>write_file(path: str, text: str) -&gt; bool</code></td><td>ファイル全体を書き出す（既存は置き換え）。成功したら真</td></tr>
   <tr><td><code>exit(code: int)</code></td><td>その場で終了する（以降の文は実行されない）。引数は省略できて、省略すると <code>exit(0)</code>。終了前に出力は全て流される。糖衣は <code>!!</code>。戻らない関数のため、戻り値の型は無い</td></tr>
 </table>
@@ -2952,12 +2951,12 @@ false 0</pre>
 <p>
   <code>def</code> <code>class</code> <code>if</code> <code>elif</code> <code>else</code> <code>while</code> <code>for</code> <code>break</code> <code>continue</code> <code>return</code> <code>in</code> <code>in_str</code> <code>in_line</code> <code>yn</code> <code>fn</code> <code>and</code> <code>or</code> <code>not</code> <code>assert</code>
   の19語です。これらは識別子として使えません（変数名・関数名・フィールド名・メソッド名のどれにも使えません）。
-  <code>fn</code> は関数型 <code>fn(A) -&gt; B</code> 専用で、旧ラムダ形（<code>fn</code> で始まるリテラル）はエラーです。
+  <code>fn</code> は関数型 <code>fn(A) -&gt; B</code> 専用で、<code>fn</code> で始まるラムダのリテラルはエラーです。
   <code>in</code> は <code>for x in ...</code> のキーワードと、入力を読む式の両方に使われます。
-  <code>enum</code> / <code>match</code> / <code>case</code> もキーワードではなく、<code>enum 名前:</code> と <code>match 式:</code> の形でのみ列挙型・分岐として読まれます（§07）。
-  <code>type</code> もキーワードではなく、トップレベルの <code>type 名前 = 型</code> の形でのみ型の別名の宣言として読まれます（§08）。
+  <code>enum</code> / <code>match</code> / <code>case</code> もキーワードではなく、<code>enum 名前:</code> と <code>match 式:</code> の形でのみ列挙型・分岐として読まれます（<a href="#enum-match">§07</a>）。
+  <code>type</code> もキーワードではなく、トップレベルの <code>type 名前 = 型</code> の形でのみ型の別名の宣言として読まれます（<a href="#search-型の別名">§08</a>）。
   <code>memo</code> もキーワードではなく、属性 <code>#[memo]</code> の中でだけ自動メモ化の指定として読まれます。
-  それ以外では通常の識別子として使えます（§05）。
+  それ以外では通常の識別子として使えます（<a href="#search-自動メモ化-memo">§05</a>）。
 </p>
 
 <h3 id="search-型注釈を書ける場所">型注釈を書ける場所</h3>
@@ -2965,7 +2964,7 @@ false 0</pre>
   <tr><th>場所</th><th>形</th><th>必須かどうか</th></tr>
   <tr><td>変数の束縛</td><td><code>x: int = 5</code></td><td>任意。再代入の型も縛る</td></tr>
   <tr><td>関数の引数</td><td><code>def f(a: int)</code></td><td>任意</td></tr>
-  <tr><td>関数の戻り値</td><td><code>def f() -&gt; int</code></td><td>任意（§05 の推論の注意あり）</td></tr>
+  <tr><td>関数の戻り値</td><td><code>def f() -&gt; int</code></td><td>任意（<a href="#s05">§05</a> の推論の注意あり）</td></tr>
   <tr><td>クラスのフィールド</td><td><code>x: int</code></td><td><strong>必須</strong></td></tr>
   <tr><td>ラムダの引数と戻り値</td><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>(x: int) -&gt; int =&gt;:</code></td><td>任意（期待型・数値既定からも決まる）</td></tr>
   <tr><td><code>for</code> の反復対象</td><td><code>for x in 式: [int] = ...</code></td><td>まれなケース用の任意注釈</td></tr>
@@ -2989,17 +2988,17 @@ false 0</pre>
   <tr data-rule="R-FAIL-ASSERT"><td>契約違反（<code>assert</code> / <code>where</code>）</td><td><code>assert 条件</code> はデバッグ実行で偽なら位置つき停止、提出モードでは検査を省く（未定義）。</td></tr>
   <tr data-rule="R-FAIL-EMPTY-CONTAINER"><td>契約違反（空の <code>Deque</code> / <code>Heap</code>）</td><td>空の <code>Deque</code> の <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code>、空の <code>Heap</code> の <code>pop</code> / <code>peek</code> はデバッグ実行で位置つき停止、提出モードでは未定義。</td></tr>
   <tr data-rule="R-FAIL-PACKED-RANGE"><td>契約違反（<code>[i32]</code> / <code>[u8]</code> 範囲外）</td><td><code>[i32]</code> / <code>[u8]</code> 要素への範囲外の書き込みはデバッグ実行で位置つき停止、提出モードでは未定義。</td></tr>
-  <tr data-rule="R-UNBOUND-NAME"><td>未束縛の名前の読み取り</td><td>コンパイルエラー（§03）。</td></tr>
+  <tr data-rule="R-UNBOUND-NAME"><td>未束縛の名前の読み取り</td><td>コンパイルエラー（<a href="#s03">§03</a>）。</td></tr>
   <tr><td>関数の戻り値</td><td>非 <code>void</code> の関数は全経路で <code>return</code> が必須で、値を返さず末尾へ落ちる経路はコンパイルエラー（<code>main</code> は末尾で 0、<code>__init__</code> は構築したインスタンス）</td></tr>
   <tr><td>引数の上限</td><td>関数は引数32個まで。超えるとエラー</td></tr>
   <tr><td>型引数の上限</td><td>ジェネリクスの型パラメータは、型と数値を合わせて16個まで</td></tr>
-  <tr><td>入力の形式</td><td>型に合わない入力は検査されない。入力が尽きた後の読み取りは不定（§13）</td></tr>
+  <tr><td>入力の形式</td><td>型に合わない入力は検査されない。入力が尽きた後の読み取りは不定（<a href="#search-入力">§13</a>）</td></tr>
   <tr><td>フレーム配列の寿命</td><td>配列リテラルはヒープに作られ、フィールドへの代入でも複製されるため、関数の終了後に宙に浮くことはない</td></tr>
 </table>
 
 <h3 id="runtime-errors">実行時エラーの文言</h3>
 <p>
-  実行時エラーは標準エラー出力に出て、終了コード 1 で停止します。debug 実行では、標準ライブラリ内のものを含めて発生位置が付きます（§13）。
+  実行時エラーは標準エラー出力に出て、終了コード 1 で停止します。debug 実行では、標準ライブラリ内のものを含めて発生位置が付きます（<a href="cli.html#modes">実行と提出</a>）。
   次が文言と発生条件の一覧です。
 </p>
 <table>
@@ -3015,7 +3014,7 @@ false 0</pre>
   <tr><td><code>エラー: シフト量が負です</code></td><td>実行時に決まるシフト量が負（定数ならコンパイルエラー）</td></tr>
   <tr><td><code>エラー: 分解代入の個数が一致しません</code></td><td>配列を分解代入したときに、長さが代入先の個数と合わない</td></tr>
   <tr><td><code>エラー: inf の未定義演算です（inf - inf、inf * 0 など）</code></td><td><code>inf</code> の未定義演算が実行時に起きたとき</td></tr>
-  <tr><td><code>エラー: 文字演算には長さ1の文字列が必要です</code></td><td>長さが1でない <code>str</code> への <code>s + n</code> / <code>s - t</code>（§09）</td></tr>
+  <tr><td><code>エラー: 文字演算には長さ1の文字列が必要です</code></td><td>長さが1でない <code>str</code> への <code>s + n</code> / <code>s - t</code>（<a href="#search-str">§09</a>）</td></tr>
   <tr><td><code>エラー: 0 の逆元は存在しません</code></td><td><code>mint99</code> / <code>mint17</code> / <code>frac</code> の <code>inv</code>、0 での割り算</td></tr>
   <tr><td><code>エラー: 分母が0の分数は作れません</code></td><td><code>frac(n, 0)</code></td></tr>
   <tr><td><code>エラー: 分数の演算が桁あふれしました</code></td><td><code>frac</code> の演算で分子・分母が <code>int</code> の範囲を超えたとき</td></tr>
@@ -3038,33 +3037,33 @@ false 0</pre>
 <h3 id="search-型-クラス">型・クラス</h3>
 <table>
   <tr><th>名前</th><th>概要</th><th>詳細</th></tr>
-  <tr><td><a href="lib/int.html"><code>int</code></a></td><td>整数</td><td><a href="#s09">§09</a></td></tr>
-  <tr><td><a href="lib/bool.html"><code>bool</code></a></td><td>真偽値</td><td><a href="#s09">§09</a></td></tr>
-  <tr><td><a href="lib/str.html"><code>str</code></a></td><td>文字列</td><td><a href="#s09">§09</a></td></tr>
-  <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>pop</code> / <code>sort</code> / <code>sorted</code> / <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>unique</code> / <code>compress</code> / <code>cumsum</code> / <code>scan</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> などのメソッドを持つ）</td><td><a href="#s09">§09</a></td></tr>
-  <tr><td><a href="lib/range.html"><code>Range</code></a></td><td>範囲（<code>a..b</code> / <code>a..=b</code> が作る。<code>to_array</code> で <code>[int]</code> にできる）</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/range.html"><code>RangeIter</code></a></td><td><code>Range</code> の反復子</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/str.html"><code>StrIter</code></a></td><td><code>str</code> の反復子（1文字ずつの <code>str</code> を返す）</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/array.html"><code>ArrayIter&lt;T&gt;</code></a></td><td>配列の反復子</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/dict.html"><code>DictIter&lt;K&gt;</code></a></td><td><code>Dict</code> のキー反復子（挿入順）</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/dict.html"><code>Dict&lt;K, V&gt;</code></a></td><td>辞書</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/set.html"><code>Set&lt;T&gt;</code></a></td><td>重複しない要素の集合（値セマンティクス）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/orderedset.html"><code>OrderedSet&lt;T&gt;</code></a></td><td>昇順に保つ集合（<code>lower_bound</code> / <code>upper_bound</code> / <code>kth</code>）。値セマンティクス（<code>value class</code>）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/orderedmap.html"><code>OrderedMap&lt;K, V&gt;</code></a></td><td>キーを昇順に保つ辞書（ファクトリを渡す。通常は書き込み時に登録、<code>get</code> あり）。値セマンティクス（<code>value class</code>）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/int.html"><code>int</code></a></td><td>整数</td><td><a href="#search-int">§09</a></td></tr>
+  <tr><td><a href="lib/bool.html"><code>bool</code></a></td><td>真偽値</td><td><a href="#search-bool">§09</a></td></tr>
+  <tr><td><a href="lib/str.html"><code>str</code></a></td><td>文字列</td><td><a href="#search-str">§09</a></td></tr>
+  <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>pop</code> / <code>sort</code> / <code>sorted</code> / <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>unique</code> / <code>compress</code> / <code>cumsum</code> / <code>scan</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> などのメソッドを持つ）</td><td><a href="#search-配列-t">§09</a></td></tr>
+  <tr><td><a href="lib/range.html"><code>Range</code></a></td><td>範囲（<code>a..b</code> / <code>a..=b</code> が作る。<code>to_array</code> で <code>[int]</code> にできる）</td><td><a href="#search-range">§10</a></td></tr>
+  <tr><td><a href="lib/range.html"><code>RangeIter</code></a></td><td><code>Range</code> の反復子</td><td><a href="#search-反復プロトコル">§10</a></td></tr>
+  <tr><td><a href="lib/str.html"><code>StrIter</code></a></td><td><code>str</code> の反復子（1文字ずつの <code>str</code> を返す）</td><td><a href="#search-反復プロトコル">§10</a></td></tr>
+  <tr><td><a href="lib/array.html"><code>ArrayIter&lt;T&gt;</code></a></td><td>配列の反復子</td><td><a href="#search-反復プロトコル">§10</a></td></tr>
+  <tr><td><a href="lib/dict.html"><code>DictIter&lt;K&gt;</code></a></td><td><code>Dict</code> のキー反復子（挿入順）</td><td><a href="#search-反復プロトコル">§10</a></td></tr>
+  <tr><td><a href="lib/dict.html"><code>Dict&lt;K, V&gt;</code></a></td><td>辞書</td><td><a href="#search-dict-k-v-辞書">§11</a></td></tr>
+  <tr><td><a href="lib/set.html"><code>Set&lt;T&gt;</code></a></td><td>重複しない要素の集合（値セマンティクス）</td><td><a href="#search-set-t-集合">§11</a></td></tr>
+  <tr><td><a href="lib/orderedset.html"><code>OrderedSet&lt;T&gt;</code></a></td><td>昇順に保つ集合（<code>lower_bound</code> / <code>upper_bound</code> / <code>kth</code>）。値セマンティクス（<code>value class</code>）</td><td><a href="#search-orderedset-orderedmap-昇順に保つ集合と辞書">§11</a></td></tr>
+  <tr><td><a href="lib/orderedmap.html"><code>OrderedMap&lt;K, V&gt;</code></a></td><td>キーを昇順に保つ辞書（ファクトリを渡す。通常は書き込み時に登録、<code>get</code> あり）。値セマンティクス（<code>value class</code>）</td><td><a href="#search-orderedset-orderedmap-昇順に保つ集合と辞書">§11</a></td></tr>
   <tr><td><a href="lib/option.html"><code>Option&lt;T&gt;</code></a></td><td>列挙型 <code>Some(T) | None</code>。<code>Dict.get</code> / <code>OrderedMap.get</code> の戻り値</td><td><a href="#enum-match">§07</a></td></tr>
-  <tr><td><a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></td><td>両端キュー</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)。<code>max_right</code> / <code>min_left</code> で木の上の二分探索）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>merge</code> は併合して変化があれば <code>true</code>）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/compress.html"><code>Compress&lt;T&gt;</code></a></td><td>座標圧縮の対応表（値と昇順の番号を相互に引く。<code>id</code> は O(log M)）。値セマンティクス（<code>value class</code>）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></td><td>優先度付きキュー（既定は最小ヒープ。<code>Heap&lt;T&gt;(key)</code> で順序を指定できる。push / pop とも O(log n)）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/filedata.html"><code>FileData</code></a></td><td><code>read_file</code> の結果（<code>ok</code> と <code>text</code>）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/modint.html"><code>ModInt&lt;M&gt;</code></a></td><td>任意の定数法 M の剰余クラス（<code>mint99</code> / <code>mint17</code> の実体。割り算・逆元は素数法が前提）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/mint99.html"><code>mint99</code></a></td><td>法 998244353 の剰余クラス（<code>ModInt&lt;998244353&gt;</code> の別名。int との混合演算は両方向とも可。0 で割ると実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/mint17.html"><code>mint17</code></a></td><td>法 1000000007 の剰余クラス（<code>ModInt&lt;1000000007&gt;</code> の別名。法の違う値同士の演算は型エラー）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/frac.html"><code>frac</code></a></td><td>有理数（常に既約に正規化。int との混合演算は両方向とも可。桁あふれは実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/pos2.html"><code>Pos2</code></a></td><td>二次元座標（<code>x</code>、<code>y</code>）。<code>Pos&lt;2&gt;</code> の別名</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/pos3.html"><code>Pos3</code></a></td><td>三次元座標（<code>x</code>、<code>y</code>、<code>z</code>）。<code>Pos&lt;3&gt;</code> の別名</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></td><td>両端キュー</td><td><a href="#search-deque-t-両端キュー">§11</a></td></tr>
+  <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)。<code>max_right</code> / <code>min_left</code> で木の上の二分探索）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#search-segtree-lazysegtree-dsu">§11</a></td></tr>
+  <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#search-segtree-lazysegtree-dsu">§11</a></td></tr>
+  <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>merge</code> は併合して変化があれば <code>true</code>）</td><td><a href="#search-segtree-lazysegtree-dsu">§11</a></td></tr>
+  <tr><td><a href="lib/compress.html"><code>Compress&lt;T&gt;</code></a></td><td>座標圧縮の対応表（値と昇順の番号を相互に引く。<code>id</code> は O(log M)）。値セマンティクス（<code>value class</code>）</td><td><a href="#search-compress">§11</a></td></tr>
+  <tr><td><a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></td><td>優先度付きキュー（既定は最小ヒープ。<code>Heap&lt;T&gt;(key)</code> で順序を指定できる。push / pop とも O(log n)）</td><td><a href="#search-heap-t-優先度付きキュー">§11</a></td></tr>
+  <tr><td><a href="lib/filedata.html"><code>FileData</code></a></td><td><code>read_file</code> の結果（<code>ok</code> と <code>text</code>）</td><td><a href="#search-filedata-read_file-の結果">§11</a></td></tr>
+  <tr><td><a href="lib/modint.html"><code>ModInt&lt;M&gt;</code></a></td><td>任意の定数法 M の剰余クラス（<code>mint99</code> / <code>mint17</code> の実体。割り算・逆元は素数法が前提）</td><td><a href="#search-mint99-mint17-frac-剰余と有理数">§11</a></td></tr>
+  <tr><td><a href="lib/mint99.html"><code>mint99</code></a></td><td>法 998244353 の剰余クラス（<code>ModInt&lt;998244353&gt;</code> の別名。int との混合演算は両方向とも可。0 で割ると実行時エラー）</td><td><a href="#search-mint99-mint17-frac-剰余と有理数">§11</a></td></tr>
+  <tr><td><a href="lib/mint17.html"><code>mint17</code></a></td><td>法 1000000007 の剰余クラス（<code>ModInt&lt;1000000007&gt;</code> の別名。法の違う値同士の演算は型エラー）</td><td><a href="#search-mint99-mint17-frac-剰余と有理数">§11</a></td></tr>
+  <tr><td><a href="lib/frac.html"><code>frac</code></a></td><td>有理数（常に既約に正規化。int との混合演算は両方向とも可。桁あふれは実行時エラー）</td><td><a href="#search-mint99-mint17-frac-剰余と有理数">§11</a></td></tr>
+  <tr><td><a href="lib/pos2.html"><code>Pos2</code></a></td><td>二次元座標（<code>x</code>、<code>y</code>）。<code>Pos&lt;2&gt;</code> の別名</td><td><a href="#search-pos2-pos3-座標">§11</a></td></tr>
+  <tr><td><a href="lib/pos3.html"><code>Pos3</code></a></td><td>三次元座標（<code>x</code>、<code>y</code>、<code>z</code>）。<code>Pos&lt;3&gt;</code> の別名</td><td><a href="#search-pos2-pos3-座標">§11</a></td></tr>
 </table>
 
 <h3 id="search-関数">関数</h3>
@@ -3080,38 +3079,38 @@ false 0</pre>
   <tr><td><a href="lib/zero_frac.html"><code>zero_frac() -&gt; frac</code></a></td><td>初期値ファクトリ（<code>frac(0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_inf.html"><code>zero_inf() -&gt; inf</code></a></td><td>初期値ファクトリ（<code>inf</code> の 0 を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_float.html"><code>zero_float() -&gt; float</code></a></td><td>初期値ファクトリ（0.0 を返す）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/chr.html"><code>chr(n: int) -&gt; str</code></a></td><td>文字コードから長さ1の文字列を作る。定数が 0〜255 の範囲外ならコンパイルエラー。実行時の値が範囲外なら下位1バイトになる</td><td><a href="#s09">§09</a></td></tr>
-  <tr><td><a href="lib/min.html"><code>min(a, b, ...)</code></a></td><td>引数のうち最も小さい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
-  <tr><td><a href="lib/max.html"><code>max(a, b, ...)</code></a></td><td>引数のうち最も大きい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
-  <tr><td><a href="lib/abs.html"><code>abs(x: int) -&gt; int</code></a> / <code>abs(x: inf) -&gt; inf</code></td><td>絶対値。最も小さい <code>int</code> の絶対値は範囲に収まらないため未定義。<code>abs(-INF)</code> は <code>INF</code></td><td><a href="#s05">§05</a></td></tr>
+  <tr><td><a href="lib/chr.html"><code>chr(n: int) -&gt; str</code></a></td><td>文字コードから長さ1の文字列を作る。定数が 0〜255 の範囲外ならコンパイルエラー。実行時の値が範囲外なら下位1バイトになる</td><td><a href="#search-str">§09</a></td></tr>
+  <tr><td><a href="lib/min.html"><code>min(a, b, ...)</code></a></td><td>引数のうち最も小さい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#min-max-abs">§05</a></td></tr>
+  <tr><td><a href="lib/max.html"><code>max(a, b, ...)</code></a></td><td>引数のうち最も大きい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#min-max-abs">§05</a></td></tr>
+  <tr><td><a href="lib/abs.html"><code>abs(x: int) -&gt; int</code></a> / <code>abs(x: inf) -&gt; inf</code></td><td>絶対値。最も小さい <code>int</code> の絶対値は範囲に収まらないため未定義。<code>abs(-INF)</code> は <code>INF</code></td><td><a href="#min-max-abs">§05</a></td></tr>
   <tr><td><a href="lib/gcd.html"><code>gcd(a: int, b: int) -&gt; int</code></a></td><td>最大公約数。両方 0 なら 0</td><td><a href="#gcd-lcm">§05</a></td></tr>
   <tr><td><a href="lib/gcd.html"><code>lcm(a: int, b: int) -&gt; int</code></a></td><td>最小公倍数。片方でも 0 なら 0</td><td><a href="#gcd-lcm">§05</a></td></tr>
-  <tr><td><a href="lib/ceil_div.html"><code>ceil_div(a: int, b: int) -&gt; int</code></a></td><td>切り上げ除算（商を正の無限大方向に丸める。<code>b</code> は 0 以外）</td><td><a href="#gcd-lcm">§05</a></td></tr>
-  <tr><td><a href="lib/iota.html"><code>iota(n: int) -&gt; [int]</code></a></td><td><code>0</code> から <code>n - 1</code> までの連番の配列（<code>n &lt;= 0</code> なら空）</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/iota.html"><code>iota(l: int, r: int) -&gt; [int]</code></a></td><td><code>l</code> から <code>r - 1</code> までの連番の配列（<code>l &gt;= r</code> なら空）</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/first_true.html"><code>first_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></a></td><td>単調な述語が真になる最小の整数を二分探索（無ければ <code>l..r</code> は <code>r</code>、<code>l..=r</code> は <code>r + 1</code>）</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/first_true.html"><code>last_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></a></td><td>単調な述語が真になる最大の整数を二分探索（無ければ <code>l - 1</code>）</td><td><a href="#s10">§10</a></td></tr>
-  <tr><td><a href="lib/args.html"><code>args() -&gt; [str]</code></a></td><td>コマンドライン引数全体</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_file.html"><code>read_file(path: str) -&gt; FileData</code></a></td><td>ファイル全体を読む</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/write_file.html"><code>write_file(path: str, text: str) -&gt; bool</code></a></td><td>ファイルへ書き出す</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_int.html"><code>read_int() -&gt; int</code></a></td><td>整数を1つ読む（<code>in</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_ints.html"><code>read_ints(n: int) -&gt; [int]</code></a></td><td>整数を n 個読む（整数の <code>in[n]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_ints2.html"><code>read_ints2(h: int, w: int) -&gt; [[int]]</code></a></td><td>整数を h 行 × w 列で読む（整数の <code>in[h][w]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_ints_dec.html"><code>read_ints_dec(n: int) -&gt; [int]</code></a></td><td>整数を n 個読み、各要素から 1 引く（<code>-</code> 修飾の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_token.html"><code>read_token() -&gt; str</code></a></td><td>トークンを1つ読む（<code>in&lt;str&gt;</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_str.html"><code>read_str() -&gt; str</code></a></td><td>標準入力の残りを全部読む</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_tokens.html"><code>read_tokens(n: int) -&gt; [str]</code></a></td><td>トークンを n 個読む（<code>in&lt;str&gt;[n]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_line.html"><code>read_line() -&gt; str</code></a></td><td>1行読む（<code>in_line</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/print_yn.html"><code>print_yn(b: bool)</code></a></td><td><code>yn</code> の実体（<code>Yes</code> / <code>No</code> を出す）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/print_int.html"><code>print_int(n: int)</code></a></td><td>整数を改行なしで出す（標準ライブラリ内部の出力補助）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/print_str.html"><code>print_str(s: str)</code></a></td><td>文字列を改行なしで出す（標準ライブラリ内部の出力補助）</td><td><a href="#s13">§13</a></td></tr>
+  <tr><td><a href="lib/ceil_div.html"><code>ceil_div(a: int, b: int) -&gt; int</code></a></td><td>切り上げ除算（商を正の無限大方向に丸める。<code>b</code> は 0 以外）</td><td><a href="#ceil-div">§05</a></td></tr>
+  <tr><td><a href="lib/iota.html"><code>iota(n: int) -&gt; [int]</code></a></td><td><code>0</code> から <code>n - 1</code> までの連番の配列（<code>n &lt;= 0</code> なら空）</td><td><a href="#search-連番の配列-to_array-iota">§10</a></td></tr>
+  <tr><td><a href="lib/iota.html"><code>iota(l: int, r: int) -&gt; [int]</code></a></td><td><code>l</code> から <code>r - 1</code> までの連番の配列（<code>l &gt;= r</code> なら空）</td><td><a href="#search-連番の配列-to_array-iota">§10</a></td></tr>
+  <tr><td><a href="lib/first_true.html"><code>first_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></a></td><td>単調な述語が真になる最小の整数を二分探索（無ければ <code>l..r</code> は <code>r</code>、<code>l..=r</code> は <code>r + 1</code>）</td><td><a href="#search-二分探索-first_true-last_true">§10</a></td></tr>
+  <tr><td><a href="lib/first_true.html"><code>last_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></a></td><td>単調な述語が真になる最大の整数を二分探索（無ければ <code>l - 1</code>）</td><td><a href="#search-二分探索-first_true-last_true">§10</a></td></tr>
+  <tr><td><a href="lib/args.html"><code>args() -&gt; [str]</code></a></td><td>コマンドライン引数全体</td><td><a href="#search-コマンドライン引数とファイル">§13</a></td></tr>
+  <tr><td><a href="lib/read_file.html"><code>read_file(path: str) -&gt; FileData</code></a></td><td>ファイル全体を読む</td><td><a href="#search-コマンドライン引数とファイル">§13</a></td></tr>
+  <tr><td><a href="lib/write_file.html"><code>write_file(path: str, text: str) -&gt; bool</code></a></td><td>ファイルへ書き出す</td><td><a href="#search-コマンドライン引数とファイル">§13</a></td></tr>
+  <tr><td><a href="lib/read_int.html"><code>read_int() -&gt; int</code></a></td><td>整数を1つ読む（<code>in</code> の実体）</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/read_ints.html"><code>read_ints(n: int) -&gt; [int]</code></a></td><td>整数を n 個読む（整数の <code>in[n]</code> の実体）</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/read_ints2.html"><code>read_ints2(h: int, w: int) -&gt; [[int]]</code></a></td><td>整数を h 行 × w 列で読む（整数の <code>in[h][w]</code> の実体）</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/read_ints_dec.html"><code>read_ints_dec(n: int) -&gt; [int]</code></a></td><td>整数を n 個読み、各要素から 1 引く（<code>-</code> 修飾の実体）</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/read_token.html"><code>read_token() -&gt; str</code></a></td><td>トークンを1つ読む（<code>in&lt;str&gt;</code> の実体）</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/read_str.html"><code>read_str() -&gt; str</code></a></td><td>標準入力の残りを全部読む</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/read_tokens.html"><code>read_tokens(n: int) -&gt; [str]</code></a></td><td>トークンを n 個読む（<code>in&lt;str&gt;[n]</code> の実体）</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/read_line.html"><code>read_line() -&gt; str</code></a></td><td>1行読む（<code>in_line</code> の実体）</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/print_yn.html"><code>print_yn(b: bool)</code></a></td><td><code>yn</code> の実体（<code>Yes</code> / <code>No</code> を出す）</td><td><a href="#search-入力">§13</a></td></tr>
+  <tr><td><a href="lib/print_int.html"><code>print_int(n: int)</code></a></td><td>整数を改行なしで出す（標準ライブラリ内部の出力補助）</td><td><a href="#search-出力">§13</a></td></tr>
+  <tr><td><a href="lib/print_str.html"><code>print_str(s: str)</code></a></td><td>文字列を改行なしで出す（標準ライブラリ内部の出力補助）</td><td><a href="#search-出力">§13</a></td></tr>
 </table>
 
 <h3 id="search-定数">定数</h3>
 <table>
   <tr><th>名前</th><th>概要</th><th>詳細</th></tr>
-  <tr><td><a href="lib/dir4.html"><code>DIR4: [Pos2]</code></a></td><td>グリッドの4方向（上下左右）。<code>{1, 0}</code> から反時計回り（画面上の見た目）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/dir4.html"><code>DIR8: [Pos2]</code></a></td><td>グリッドの8方向（斜めを含む）。<code>{1, 0}</code> から反時計回り（画面上の見た目）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/dir4.html"><code>DIR4: [Pos2]</code></a></td><td>グリッドの4方向（上下左右）。<code>{1, 0}</code> から反時計回り（画面上の見た目）</td><td><a href="#search-dir4-dir8-方向定数">§11</a></td></tr>
+  <tr><td><a href="lib/dir4.html"><code>DIR8: [Pos2]</code></a></td><td>グリッドの8方向（斜めを含む）。<code>{1, 0}</code> から反時計回り（画面上の見た目）</td><td><a href="#search-dir4-dir8-方向定数">§11</a></td></tr>
 </table>
 
 <h3 id="search-内部用-利用側から直接使うものではありません">内部用（利用側から直接使うものではありません）</h3>
