@@ -1266,6 +1266,10 @@ static void annot_array_iadd(Node* n, AnnotScan* as) {
         if (root->kind == ND_MEMBER) {
             member = true;
             Type* owner = root->left_child->type;
+            // str の実体は共有され、リテラルは静的領域にあるので、その場では足さない
+            if (owner && is_str_type(owner)) {
+                return;
+            }
             shared |= !owner || !type_is_value_class(owner);
         }
         root = root->left_child;

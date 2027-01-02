@@ -756,3 +756,232 @@ def main():
 --- message
 引数`a`
 
+=== copy-elided-bindings
+# 読むだけならコピーを省く束縛でも、追記は元の値へ届かない
+--- run
+value class H:
+    xs: [int]
+    def __init__(self, xs: [int]):
+        self.xs = xs
+
+enum E: P([int]) | N;
+
+G = [[1], [2]]
+
+def ident(a: [int]) -> [int]:
+    return a
+
+def pick(a: [int], b: [int], f: bool) -> [int]:
+    return a if f else b
+
+def first(ro g: [[int]]) -> [int]:
+    return g[0]
+
+def param_copy(a: [int]):
+    b = a
+    b += [9]
+    print(a, b)
+    a := a
+    a += [8]
+    print(a)
+
+def ro_param_copy(ro a: [int]):
+    b = a
+    b += [9]
+    print(a, b)
+    c := a
+    c += [7]
+    print(a, c)
+
+#[memo]
+def memo(n: int) -> [int]:
+    return [n]
+
+def main():
+    x = [1]
+    y = x
+    y += [2]
+    print(x, y)
+    g = [[1], [2]]
+    z = g[0]
+    z += [3]
+    print(g, z)
+    w = g[-1]
+    g[-1] += [4]
+    print(g, w)
+    for r in g:
+        s = r
+        s += [5]
+        print(r, s)
+    for i, r in g.enum:
+        s := r
+        s += [6]
+        print(r, s)
+    u = ident(x)
+    u += [3]
+    print(x, u)
+    v = pick(x, y, true)
+    v += [3]
+    t = pick(x, y, false)
+    t += [4]
+    print(x, y, v, t)
+    q = first(g)
+    q += [7]
+    print(g[0], q)
+    m = x if x.len > 0 else y
+    m += [11]
+    print(x, m)
+    p = (x, y)
+    a1, a2 = p
+    a1 += [12]
+    print(x, a1, p)
+    h = H(x)
+    h.xs += [13]
+    print(x, h.xs)
+    k = h.xs
+    k += [14]
+    h.xs += [15]
+    print(h.xs, k)
+    match P(x):
+        case P(inner):
+            c = inner
+            c += [16]
+            print(x, inner, c)
+        case N: print("n")
+    e = P(x)
+    match e:
+        case P(inner2):
+            d2 = inner2
+            d2 += [17]
+            print(inner2, d2)
+        case N: print("n")
+    rows = [r for r in g]
+    rows[0] += [18]
+    for r in [r for r in g]:
+        r += [19]
+    print(g, rows)
+    d = Dict<int, [int]>()
+    d[1] = x
+    f = d[1]
+    f += [20]
+    print(x, d[1], f)
+    d[1] = f
+    f += [21]
+    print(d[1], f)
+    mm = memo(1)
+    mm += [22]
+    print(memo(1), mm)
+    aa = [1]
+    bb = [2]
+    aa <-> bb
+    aa += [23]
+    print(aa, bb)
+    aa, bb = bb, aa
+    aa += bb
+    print(aa, bb)
+    po = g.pop()
+    po += [24]
+    print(g, po)
+    sl = x[:]
+    sl += [25]
+    print(x, sl)
+    mx = [x, y].max
+    mx += [26]
+    print(x, y, mx)
+    n1 = x
+    for i in 3:
+        n2 = n1
+        n1 += [i]
+        print(n2, n1)
+    zz = rows[0]
+    rows += [zz]
+    zz += [27]
+    rows[-1] += [28]
+    print(rows, zz)
+    srt = x.sorted
+    srt += [0]
+    rv = x.rev
+    rv += [0]
+    print(x, srt, rv)
+    mp = g.map(r => r)
+    mp[0] += [29]
+    fl = g.filter(r => r.len > 0)
+    fl[0] += [30]
+    print(g, mp, fl)
+    cap = [1]
+    fn_ = () => cap.len
+    cap += [2]
+    print(fn_(), cap)
+    for lv in G:
+        copy_ = lv
+        G[0] += [31]
+        copy_ += [32]
+        print(lv, copy_)
+        break
+    print(G)
+
+param_copy([1])
+ro_param_copy([1])
+--- out
+1 1 9
+1 8
+1 1 9
+1 1 7
+1 1 2
+1
+2 1 3
+1
+2 4 2
+1 1 5
+2 4 2 4 5
+1 1 6
+2 4 2 4 6
+1 1 3
+1 1 2 1 3 1 2 4
+1 1 7
+1 1 11
+1 1 12 (1, 1 2)
+1 1 13
+1 13 15 1 13 14
+1 1 1 16
+1 1 17
+1
+2 4 1 18
+2 4
+1 1 1 20
+1 20 1 20 21
+1 1 22
+2 23 1
+1 2 23 2 23
+1 2 4 24
+1 1 25
+1 1 2 1 2 26
+1 1 0
+1 0 1 0 1
+1 0 1 1 0 1 2
+1 18
+2 4
+1 18 28 1 18 27
+1 1 0 1 0
+1 1 29 1 30
+1 1 2
+1 1 32
+1 31
+2
+
+=== str-internal-chars-are-shared
+# str の実体は共有され、リテラルは静的領域にあるので、その場では足さない
+--- run
+def grow(rw s: str):
+    s._chars += "x"._chars
+def main():
+    a = "lit"
+    grow(a)
+    t = ["p", "q"]
+    t[0]._chars += "r"._chars
+    for s in t:
+        s._chars += "s"._chars
+    print(a, t, "lit", "p")
+--- out
+litx prs qs litx prs
+
