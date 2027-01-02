@@ -237,12 +237,12 @@ inf</pre>
   <tr><th>型</th><th>内容</th><th>書き方</th></tr>
   <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td><code>42</code>、<code>INT_MAX</code></td></tr>
   <tr><td><code>inf</code></td><td>無限大を持つ整数（<a href="#search-inf">§09</a>）</td><td><code>INF</code></td></tr>
-  <tr><td><code>bool</code></td><td>真偽値</td><td><code>true</code> / <code>false</code>（<code>T</code> / <code>F</code>）</td></tr>
+  <tr><td><code>bool</code></td><td>真偽値（<a href="#search-bool-値">bool 値</a>）</td><td><code>true</code> / <code>false</code>（<code>T</code> / <code>F</code>）</td></tr>
   <tr><td><code>float</code></td><td>倍精度の浮動小数点数（<a href="#search-float">§09</a>）</td><td><code>1.5</code> / <code>1.5e-2</code></td></tr>
   <tr><td><code>str</code></td><td>文字列</td><td><code>"abc"</code>、<code>'a'</code></td></tr>
   <tr><td><code>[T]</code></td><td>配列（要素はすべて同じ型）</td><td><code>[1, 2, 3]</code></td></tr>
   <tr><td><code>[i32]</code> / <code>[u8]</code></td><td>要素を小さく持つ配列</td><td>型注釈で指定する</td></tr>
-  <tr><td><code>(T, U)</code></td><td>タプル（要素は不変）</td><td><code>(1, "x")</code></td></tr>
+  <tr><td><code>(T, U)</code></td><td><a href="#search-タプル">タプル</a>（要素は不変）</td><td><code>(1, "x")</code></td></tr>
   <tr><td><code>Range</code></td><td>範囲の値（<a href="#search-range">§10</a>）</td><td><code>0..n</code>、<code>1..=n</code></td></tr>
   <tr><td><code>fn(A) -&gt; B</code></td><td>関数値（<a href="#s06">§06</a>）</td><td><code>x =&gt; x + 1</code></td></tr>
   <tr><td>ユーザークラス</td><td><code>class</code> で定義した型（<a href="#s07">§07</a>）</td><td><code>Pt(1, 2)</code></td></tr>
@@ -1661,7 +1661,7 @@ print([1, 2, 3].map(square))</pre>
   <tr><td><code>x =&gt; 式</code> / <code>(x, y) =&gt; 式</code> / <code>() =&gt; 式</code></td><td>式ラムダ。本体は式1つで値を返す（<code>void</code> 呼び出しなら <code>void</code> ラムダ）。入れ子は右結合（<code>x =&gt; y =&gt; x + y</code>）</td></tr>
   <tr><td><code>(x: int, y: str) =&gt; 式</code> / <code>($a: [int]) =&gt; a.sum()</code></td><td>引数に型注釈・読み取り専用借用（<code>$</code> / <code>ro</code>、<code>rw</code> は不可）を付けた式ラムダ</td></tr>
   <tr><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>() -&gt; [int] =&gt; []</code> / <code>() -&gt; void =&gt; 式</code></td><td>戻り値の型注釈つき式ラムダ</td></tr>
-  <tr><td><code>(x, y) =&gt;:</code>（次行インデント）</td><td>複数文のラムダ。値は明示的な <code>return</code> でだけ返す</td></tr>
+  <tr><td><code>(x, y) =&gt;:</code>（次行インデント）</td><td>複数文のラムダ。値は明示的な <code>return</code> でだけ返す（<a href="#s06-call-arg-lambda">呼び出し引数の中</a>にも書ける）</td></tr>
   <tr><td><code>_ * 2</code> / <code>_1 + _2</code></td><td><a href="#placeholder">プレースホルダ</a>ラムダ</td></tr>
 </table>
 
@@ -1749,7 +1749,7 @@ print(seg.prod(0, 3))</pre>
 <ul>
   <li>使える番号は <code>_1</code> .. <code>_6</code> で、引数の個数は現れた最大の番号で決まります。</li>
   <li>呼び出しの引数（<code>SegTree(a, n + 1, min(_1, _2))</code>、<code>xs.map(abs(_))</code>、<code>xs.map((_ + 1) * 2)</code>、<code>xs.map(b[_])</code>、<code>xs.map((_, _ + 1))</code>、<code>xs.map(f"{_}")</code> など）、<code>fn</code> 型注釈つきの束縛、<code>fn</code> 型を返す関数の <code>return</code>、<code>fn</code> 型の配列・タプルの要素のように関数型が期待される位置では、括弧・添字・関数呼び出し・リテラル・f-string の内側にあるプレースホルダも含めてそのスロット全体がラムダ化され、期待型から引数型が決まります。</li>
-  <li>期待型も型注釈もない単独束縛（<code>f = _ * 2</code> や <code>f = x =&gt; x * 2</code> など）では、引数の使用が算術・ビット演算・数値比較・論理演算の範囲に収まる場合だけ <code>int</code> と既定されます。添字アクセス・フィールドアクセス・メソッド呼び出しや関数呼び出しのみの引数や、数値演算のない引数は既定されず、型注釈を求めるエラーになります。</li>
+  <li>期待型も型注釈もない単独束縛（<code>f = _ * 2</code> や <code>f = x =&gt; x * 2</code> など）では、引数の使用が算術・ビット演算・数値比較・論理演算の範囲に収まる場合だけ <code>int</code> と既定されます。添字アクセス・フィールドアクセス・メソッド呼び出しや関数呼び出しのみの引数（<code>key = p =&gt; p[1]</code> 等）や、数値演算のない引数は既定されず、型注釈を求めるエラーになります。</li>
   <li>期待型が無い配列・タプルリテラル（<code>fs = [_ * 2, _ + 3]</code>、<code>pair = (_ + 1, 9)</code>）は要素ごとにラムダ化されます。</li>
   <li>プレースホルダラムダ同士の入れ子（<code>xss.map(_.map(_ + 1))</code>）はエラーになり、外側を <code>=&gt;</code> で書く形（<code>xss.map(xs =&gt; xs.map(_ + 1))</code>）を案内します。</li>
   <li>プレースホルダラムダの中では代入式は使えません（<code>x =&gt; ...</code> / <code>x =&gt;:</code> を使います）。</li>
@@ -1954,6 +1954,7 @@ print(c.advance())</pre>
 <details class="detail-box">
 <summary>細則: 別インスタンス・エラー・命名の慣習</summary>
 <ul>
+  <li>書き方は <code>private 名前: 型</code> / <code>public 名前: 型</code> です。</li>
   <li><code>private</code> のフィールドは、同じクラスの別インスタンスからもアクセスできます。クラス外からの読み書きや関数型の private フィールドの呼び出しは、フィールド名を示すコンパイルエラーになります。</li>
   <li>慣習として、クラス内の全フィールドに <code>private</code> / <code>public</code> を明記するか、全フィールドで修飾子を省き、内部用の名前を <code>_</code> で始めます。<code>_</code> は名前の目印です。宣言の書き方は混在できます。</li>
 </ul>
