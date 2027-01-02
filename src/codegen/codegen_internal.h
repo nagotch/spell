@@ -88,6 +88,7 @@ void asm_emit_rt_int_array_max(void);
 void asm_emit_rt_int_array_min(void);
 void asm_emit_rt_int_array_rev(void);
 void asm_emit_rt_int_array_add(void);
+void asm_emit_rt_array_extend(void);
 void asm_emit_rt_int_array_mul(void);
 void asm_emit_rt_int_array_lt(void);
 void asm_emit_rt_int_array_hash(void);

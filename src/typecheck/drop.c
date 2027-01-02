@@ -92,6 +92,8 @@ typedef struct FnTaint FnTaint;
 struct FnTaint {
     Function* fn;
     IntSet* slots;
+    // slots のうち、`rw` の捕捉以外の事由があるもの（値が共有されうる）
+    IntSet* shared;
     FnTaint* next;
 };
 static FnTaint* fn_taints;
@@ -101,17 +103,27 @@ bool global_is_tainted(char* name, int len) {
     return nset_has(tainted_globals, name, len);
 }
 
-IntSet** taint_slots_of(Function* fn) {
+static FnTaint* taint_of(Function* fn) {
     for (FnTaint* t = fn_taints; t; t = t->next) {
         if (t->fn == fn) {
-            return &t->slots;
+            return t;
         }
     }
     FnTaint* t = calloc(1, sizeof(FnTaint));
     t->fn = fn;
     t->next = fn_taints;
     fn_taints = t;
-    return &t->slots;
+    return t;
+}
+
+IntSet** taint_slots_of(Function* fn) {
+    return &taint_of(fn)->slots;
+}
+
+static void taint_shared_slot(Function* fn, int offset) {
+    FnTaint* t = taint_of(fn);
+    iset_add(&t->slots, offset);
+    iset_add(&t->shared, offset);
 }
 
 // 場所の読み取り（変数・要素・フィールド）の根の所有者。仕組みは
@@ -407,7 +419,7 @@ static void taint_var(TaintScan* ts, int off, char* gname, int glen) {
     if (gname) {
         nset_add(&tainted_globals, gname, glen);
     } else {
-        iset_add(taint_slots_of(ts->fn), off);
+        taint_shared_slot(ts->fn, off);
     }
 }
 
@@ -551,7 +563,7 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
                 if (array_var && !rhs_is_owned_fresh(e->right_child)
                         && (!rt || rt->kind == TY_UNKNOWN)) {
                     if (t->kind == ND_LVAR && t->name) {
-                        iset_add(taint_slots_of(ts->fn), t->offset);
+                        taint_shared_slot(ts->fn, t->offset);
                     } else if (t->kind == ND_GVAR && t->name) {
                         nset_add(&tainted_globals, t->name, t->len);
                     }
@@ -560,7 +572,7 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
             if (is_str_var_assign(e) && !e->multi_save && !e->multi_free
                     && !str_value_owned(e->right_child)) {
                 if (t->kind == ND_LVAR) {
-                    iset_add(taint_slots_of(ts->fn), t->offset);
+                    taint_shared_slot(ts->fn, t->offset);
                 } else {
                     nset_add(&tainted_globals, t->name, t->len);
                 }
@@ -578,7 +590,7 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
             // `rw` で貸した変数は内側の関数が後から読み書きする
             for (Capture* c = e->captures; c; c = c->next) {
                 if (c->by_ref && !c->src_is_env) {
-                    taint_var(ts, c->src_offset, NULL, 0);
+                    iset_add(taint_slots_of(ts->fn), c->src_offset);
                 }
             }
             return;
@@ -1200,6 +1212,121 @@ static bool push_loop_pins(Node* pin, Node** pins, int* count) {
     return false;
 }
 
+// ---- 配列の `+=` の追記化 ----
+//
+// `x = x.__add__(y)` の古いブロックを指す別名が無いと分かるときだけ、x の末尾へ
+// その場で追記する。別名が無いことの根拠は、付け替えで古い値を解放してよい条件と
+// 同じ。加えて、内側の関数へ `rw` で貸した変数（借り手は呼ばれている間しか
+// 指さず、その間この代入は走らない）と、借用ループ変数の要素も追記にする
+
+// 参照クラスを含みうる型か（そのフィールドは別の名前からも届く）
+static bool type_reaches_shared(Type* t, int depth) {
+    if (!t || depth > 8) {
+        return true;
+    }
+    if (t->kind == TY_ARRAY) {
+        return type_reaches_shared(t->elem, depth + 1);
+    }
+    if (t->kind == TY_TUPLE) {
+        for (int i = 0; i < t->count; i++) {
+            if (type_reaches_shared(t->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return !(t->kind == TY_INT || t->kind == TY_INF || t->kind == TY_CHAR || t->kind == TY_FLOAT
+        || t->kind == TY_I32 || t->kind == TY_U8 || is_str_type(t) || type_equals(t, bool_type()));
+}
+
+static int pin_count(AnnotScan* as, Node* root) {
+    int count = 0;
+    for (int i = 0; i < as->npins; i++) {
+        Node* pin = as->pins[i];
+        count += pin->kind == root->kind && (root->kind == ND_GVAR
+            ? pin->len == root->len && !memcmp(pin->name, root->name, root->len)
+            : pin->offset == root->offset);
+    }
+    return count;
+}
+
+static void annot_array_iadd(Node* n, AnnotScan* as) {
+    if (!n->iadd_candidate) {
+        return;
+    }
+    // 退避された基底をたどって、場所の根を求める
+    Node* root = n->left_child;
+    bool member = false, shared = false;
+    while (root->kind == ND_INDEX || (root->kind == ND_MEMBER && !root->func)
+            || (root->kind == ND_ASSIGN && root->no_bind_copy)) {
+        if (root->kind == ND_ASSIGN) {
+            root = root->right_child;
+            continue;
+        }
+        if (root->kind == ND_MEMBER) {
+            member = true;
+            Type* owner = root->left_child->type;
+            shared |= !owner || !type_is_value_class(owner);
+        }
+        root = root->left_child;
+    }
+    if ((root->kind != ND_LVAR && root->kind != ND_GVAR && root->kind != ND_CAPVAR)
+            || !root->name || as->unpinned > 0) {
+        return;
+    }
+    bool direct = root == n->left_child;
+    // 反復が参照クラスの中の配列を回っていると、別の名前が同じブロックを指しうる
+    if (shared) {
+        for (int i = 0; i < as->npins; i++) {
+            if (type_reaches_shared(as->pins[i]->type, 0)) {
+                return;
+            }
+        }
+    }
+    bool free_old = false;
+    if (root->kind == ND_CAPVAR) {
+        // 捕捉変数の反復は複製を回すので、この関数の中に借り手は無い
+    } else if (root->kind == ND_GVAR ? is_borrow_global(root->name, root->len)
+            : is_borrow_local(as->fn, root->offset)) {
+        // ループ変数の指す要素。このループのほかに反復対象を回っていなければ、
+        // ブロックを指すのは変数と要素の場所だけ（要素の場所は直後に格納し直す）
+        if (!direct || !n->iadd_source || pin_count(as, root) > 0
+                || pin_count(as, n->iadd_source) > 1) {
+            return;
+        }
+    } else if (pin_count(as, root) > 0) {
+        return;
+    } else if (root->kind == ND_GVAR) {
+        // rw 引数はグローバルの別名でありうる
+        for (int i = 0; i < as->npins; i++) {
+            if (as->pins[i]->kind == ND_LVAR && layout_param_index(as->pins[i]->offset) >= 0
+                    && layout_param_index(as->pins[i]->offset) < as->fn->nparams) {
+                return;
+            }
+        }
+        free_old = member ? place_root_global_ok(root->name, root->len)
+            : global_droppable(root->name, root->len);
+        if (!free_old) {
+            return;
+        }
+    } else {
+        int pi = layout_param_index(root->offset);
+        bool param = pi >= 0 && pi < as->fn->nparams;
+        free_old = member ? place_root_local_ok(as, root->offset)
+            : iset_has(as->drop_slots, root->offset) || rw_owns_slot(as, root->offset)
+                || (!direct && array_method_self_root_ok(as, root));
+        // `rw` の捕捉だけが理由で解放を控える変数は、追記はできる
+        if (!free_old && (param || !as->taints || !iset_has(as->taints, root->offset)
+                || iset_has(taint_of(as->fn)->shared, root->offset))) {
+            return;
+        }
+    }
+    n->iadd_inplace = true;
+    // `rw self` が古いブロックの要素の場所を指したままかもしれない（append と同じ）
+    n->iadd_free_old = free_old && !effect_slot_borrowed(n->left_child->type->elem);
+    n->drop_old = false;
+}
+
 static void annot_scan(Node* n, AnnotScan* as) {
     if (!n) {
         return;
@@ -1350,6 +1477,9 @@ static void annot_scan(Node* n, AnnotScan* as) {
                 }
             }
         }
+    }
+    if (n->kind == ND_ASSIGN) {
+        annot_array_iadd(n, as);
     }
     if (n->kind == ND_APPEND && n->append_checked) {
         // 成長時の古いブロック解放: 根の変数が所有し、借用ループの
@@ -3196,6 +3326,7 @@ void drop_analysis(Function* prog) {
         FnTaint* t = fn_taints;
         fn_taints = t->next;
         iset_free(t->slots);
+        iset_free(t->shared);
         free(t);
     }
     while (tainted_globals) {

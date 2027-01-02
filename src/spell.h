@@ -967,6 +967,15 @@ struct Node {
     // ことにならない（定義収集で対象を拾わない。拾うと
     // 未定義変数への複合代入が検査をすり抜けてしまう）
     bool from_opassign;
+    // 配列の `x += y` を末尾への追記にする印（コード生成は __add__ を呼ばない）。
+    // iadd_candidate は右辺が x を書き換えないこと（effect.c）、iadd_inplace は
+    // x の古いブロックを指す別名が無いこと（drop.c）を確かめた印。iadd_free_old は
+    // 成長時に古いブロックを解放してよい
+    bool iadd_candidate;
+    bool iadd_inplace;
+    bool iadd_free_old;
+    // 借用ループ変数への `+=` で、書き戻しの複製が要らないもの。反復対象の根（loops.c）
+    Node* iadd_source;
     // ND_ASSIGN のときだけ使う（opassign_hoisted の形）: 格納先を
     // 右辺評価の後に再解決するための読み木。対象の場所（変数・
     // メンバー・添え字の連鎖）を、退避済みの添え字スロット読みで

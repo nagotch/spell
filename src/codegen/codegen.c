@@ -1987,7 +1987,82 @@ static bool gen_checked_index_update(Node* assign, bool push_base) {
     return true;
 }
 
+// `[T] += [T]` のインプレース追記。追記後の配列（要素0の位置）を rax に置く
+static void gen_rax_array_iadd(Node* node) {
+    Node* left = node->left_child;
+    Type* type = left->type;
+    Type* elem = type->elem;
+    // 要素が所有物を持つ配列は、束縛と同じ複製を作ってから要素を移す
+    bool owned = elem->kind == TY_ARRAY || type_is_owned_class(elem)
+        || (elem->kind == TY_TUPLE && !cg_tuple_eligible(elem));
+    // 退避した基底・添え字の評価は右辺より先。再解決しないなら、
+    // このときのアドレスがそのまま格納先
+    bool addr_first = node->opassign_hoisted && !node->reresolve;
+    if (node->opassign_hoisted) {
+        gen_addr(left);
+        if (!addr_first) {
+            emit_pop("rax");
+        }
+    }
+    gen(node->right_child->args);
+    if (owned) {
+        emit_pop("rdi");
+        emit_copy_array_typed_call(type);
+        emit_push("rax");
+    }
+    const char* reg = NULL;
+    if (!node->opassign_hoisted) {
+        if (left->kind == ND_LVAR && !lvar_is_rw_param(left)) {
+            reg = reg_name_for_offset(left->offset);
+        } else if (left->kind == ND_GVAR) {
+            reg = reg_name_for_global(left->len, left->name);
+        }
+    }
+    if (addr_first) {
+        emit_pop("rsi");
+        emit_pop("rax");
+        emit_push("rsi");
+        emit_push("rax");
+    } else if (!reg) {
+        gen_addr(node->reresolve ? node->reresolve : left);
+    }
+    // スタックは [右辺] か [右辺, 格納先のアドレス]
+    if (reg) {
+        emit_pop("rsi");
+        emit_push("rsi");
+        printf("mov rdi, %s\n", reg);
+    } else {
+        emit_pop("rax");
+        emit_pop("rsi");
+        emit_push("rsi");
+        emit_push("rax");
+        printf("mov rdi, [rax]\n");
+    }
+    printf("mov rdx, %d\n", layout_array_elem_stride(type));
+    printf("mov rcx, %d\n", node->iadd_free_old ? 1 : 0);
+    cg_emit_rt_call("__rt_spell_array_extend");
+    if (reg) {
+        printf("mov %s, rax\n", reg);
+    } else {
+        emit_pop("rcx");
+        printf("mov [rcx], rax\n");
+    }
+    emit_pop("rdi");
+    if (owned) {
+        // 要素は移したので、複製の外側のブロックだけを解放する
+        emit_push("rax");
+        printf("sub rdi, %d\n", layout_array_header_bytes());
+        cg_emit_rt_call("free");
+        emit_pop("rax");
+    }
+}
+
 static void gen_assign(Node* node) {
+    if (node->iadd_inplace) {
+        gen_rax_array_iadd(node);
+        emit_push("rax");
+        return;
+    }
     // 複数代入の旧値退避（multi_save）は値のコピーではなく、旧い
     // 箱ポインタの所有移転。成分コピーにすると、未初期化の
     // グローバルタプル（NULL 箱）から読んで落ちるうえ、解放対象
@@ -4318,6 +4393,10 @@ static void gen_rax_minmax(Node* node) {
 }
 
 static void gen_rax_assign(Node* node) {
+    if (node->iadd_inplace) {
+        gen_rax_array_iadd(node);
+        return;
+    }
     Node* left = node->left_child;
     if (node->right_child->type && cg_tuple_eligible(node->right_child->type)) {
         gen_assign(node);
@@ -6382,6 +6461,7 @@ static void emit_runtime_helpers(uint64_t used) {
 
 static uint64_t cg_used_builtins;
 static int cg_used_rangesum;
+static int cg_used_array_extend;
 static int cg_used_rangesum_disable;
 
 // prelude の方向配列だけ、参照から初期化文へ辺を張る。
@@ -6641,6 +6721,16 @@ static void walk_reachable_node(Node* n) {
         walk_reachable(get->args);
         return;
     }
+    if (n->kind == ND_ASSIGN && n->iadd_inplace) {
+        // 右辺の連結（`__add__`）は呼ばず、追記ヘルパを使う
+        cg_used_array_extend = 1;
+        asm_rt_mark_copy_array();
+        walk_reachable(n->left_child);
+        walk_reachable(n->right_child->args);
+        walk_reachable(n->reresolve);
+        walk_reachable(n->drop_frees);
+        return;
+    }
     bool skip_children = false;
     if (n->kind == ND_FUNCALL) {
         if (n->debug_call && !spell_debug_mode) {
@@ -6730,6 +6820,7 @@ static Node* mark_reachable(Function* prog) {
     asm_rt_str_reset();
     cg_used_rangesum = 0;
     cg_used_rangesum_disable = 0;
+    cg_used_array_extend = 0;
     asm_rt_rs_reset();
     cg_used_inf_error = 0;
     cg_used_index_error = 0;
@@ -7426,6 +7517,9 @@ void codegen(Function* prog) {
     emit_runtime_helpers(cg_used_builtins);
     if (cg_fstr_zero_lit) {
         asm_emit_rt_fstr(cg_fstr_zero_lit);
+    }
+    if (cg_used_array_extend) {
+        asm_emit_rt_array_extend();
     }
     asm_emit_copy_free_runtime_helpers();
     // 解放ヘルパが str を手放すので、その後に置く

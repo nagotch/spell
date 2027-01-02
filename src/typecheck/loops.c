@@ -46,7 +46,8 @@ static Node* find_var_assign(Node* node, Node* var) {
     if (!node || node->kind == ND_LAMBDA) {
         return NULL;
     }
-    if (node->kind == ND_ASSIGN && is_loop_var(node->left_child, var)) {
+    // 要素へ追記する `+=` は付け替えに数えない（rebinds_var が参照を格納し直す）
+    if (node->kind == ND_ASSIGN && !node->iadd_source && is_loop_var(node->left_child, var)) {
         return node->left_child;
     }
     if (node->kind == ND_MULTIASSIGN) {
@@ -132,6 +133,8 @@ static bool rebinds_var(Node* n, Node* var, Type* type) {
             return is_loop_var(n->right_child, var);
         case ND_EXCHANGE:
             return is_loop_var(n->left_child, var) || is_loop_var(n->right_child, var);
+        case ND_ASSIGN:
+            return n->iadd_source && is_loop_var(n->left_child, var);
         default:
             return false;
     }
@@ -351,6 +354,116 @@ static Node* make_borrow_wb(void* ctx) {
 static void wrap_loop_exits_borrow(Node* node, Node* for_node, Type* elem, int dist, Node* host) {
     BorrowWb w = { for_node, elem };
     wrap_loop_exits_maker(node, make_borrow_wb, &w, dist, host);
+}
+
+// ---- ループ変数への `+=` ----
+//
+// `r += x` の書き戻しは各反復の終わりに複製を格納するので、r の長さに比例する。
+// 途中経過を見る手段が無ければ、`r <- x` と同じく要素へその場で追記してよい。
+// 手段が無いのは、本体が反復対象の根を参照せず、return で抜けず、ほかの関数から
+// 反復対象が読めない場合
+
+static bool is_add_assign(const Node* n, Node* var) {
+    return n->kind == ND_ASSIGN && n->from_opassign && n->right_child
+        && n->right_child->kind == ND_BINOP && n->right_child->op.binop == OP_ADD
+        && n->right_child->left_child == n->left_child && is_loop_var(n->left_child, var);
+}
+
+typedef struct {
+    Node* var;
+    Node* root;
+    // グローバルか引数の配列は、呼んだ関数から読めうる
+    bool exposed;
+    bool blocked;
+} IaddScan;
+
+// 利用者が定義した関数・メソッド・クラスの名前か
+static bool is_user_callee(const char* name, int len) {
+    for (Function* fn = functions; fn; fn = fn->next) {
+        if (fn->from_prelude) {
+            continue;
+        }
+        if ((fn->len == len && !memcmp(fn->name, name, len))
+                || (fn->klass && fn->klass->len == len && !memcmp(fn->klass->name, name, len))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void scan_iadd_body(Node* n, void* ctx) {
+    IaddScan* s = ctx;
+    if (n->kind == ND_RETURN || is_loop_var(n, s->root)) {
+        s->blocked = true;
+    }
+    // 同じ名前で回り直すループの中は、別の要素を指す
+    if ((n->kind == ND_FOR || n->kind == ND_COMPREHENSION) && n->left_child
+            && is_loop_var(n->left_child, s->var)) {
+        s->blocked = true;
+    }
+    if (n->kind == ND_LAMBDA || n->kind == ND_FUNCREF) {
+        for (Capture* c = n->captures; c; c = c->next) {
+            s->blocked |= s->root->kind == ND_LVAR && !c->src_is_env
+                && c->src_offset == s->root->offset;
+        }
+    }
+    if (s->exposed && (n->kind == ND_LAMBDA || n->kind == ND_VCALL
+            || ((n->kind == ND_FUNCALL || n->kind == ND_MCALL || n->kind == ND_MEMBER
+                    || n->kind == ND_FUNCREF)
+                && n->name && is_user_callee(n->name, n->len)))) {
+        s->blocked = true;
+    }
+}
+
+static Node* iteration_root(Node* source) {
+    while (source && (source->kind == ND_INDEX || (source->kind == ND_MEMBER && !source->func))) {
+        source = source->left_child;
+    }
+    return source && (source->kind == ND_LVAR || source->kind == ND_GVAR) && source->name
+        ? source : NULL;
+}
+
+typedef struct {
+    Node* var;
+    Node* source;
+    bool mark;
+} IaddMark;
+
+static void set_iadd_source(Node* n, void* ctx) {
+    IaddMark* m = ctx;
+    if (is_add_assign(n, m->var)) {
+        n->iadd_source = m->mark ? m->source : NULL;
+    }
+}
+
+// body の `var += x` に印を付ける。var は source の要素を借りるループ変数
+static void mark_loop_iadd(Node* body, Node* var, Type* elem, Node* source) {
+    Node* root = iteration_root(source);
+    if (!root || !var || !var->name || (var->kind != ND_LVAR && var->kind != ND_GVAR)
+            || !elem || elem->kind != TY_ARRAY) {
+        return;
+    }
+    IaddScan scan = { .var = var, .root = root };
+    if (root->kind == ND_GVAR) {
+        scan.blocked = is_borrow_global(root->name, root->len);
+        scan.exposed = true;
+    } else {
+        scan.blocked = is_borrow_local(current_fn, root->offset)
+            || slot_marked(&current_fn->rw_borrowed, root->offset);
+        int pi = layout_param_index(root->offset);
+        scan.exposed = pi >= 0 && pi < current_fn->nparams;
+    }
+    ast_walk(body, scan_iadd_body, &scan);
+    if (scan.blocked) {
+        return;
+    }
+    IaddMark mark = { var, dup_place(root, NULL, NULL), true };
+    ast_walk(body, set_iadd_source, &mark);
+    // ほかの代入があると、値の書き戻しが要る
+    if (find_var_assign(body, var)) {
+        mark.mark = false;
+        ast_walk(body, set_iadd_source, &mark);
+    }
 }
 
 // ---- 文字列ループの特殊化の書き戻し部品 ----
@@ -2260,6 +2373,14 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         // 伸長（append）などでループ変数が付け替わる文は、直後に参照を
         // 要素へ戻す。複製の反復と書き換えられない配列には付けない
         bool rebind_wb = !capture_copy && !is_frozen_source(current_fn, node->init);
+        if (rebind_wb) {
+            Node* single = loop_unpack_elem_target(node);
+            if (!node->unpack_stmt) {
+                mark_loop_iadd(node->then, var, elem, node->init);
+            } else if (single && single->kind != ND_TGROUP) {
+                mark_loop_iadd(loop_unpack_user_body(node), single, elem, node->init);
+            }
+        }
         if (node->unpack_stmt) {
             // ループ分解の葉への代入は、再構成した要素の書き戻しで
             // 戻す
@@ -2838,6 +2959,13 @@ static Type* check_zip_for(Node* node) {
     int wb_count = 0;
     tc_set_slot_type(layout_frame_slot_index(idx_off), &ty_int);
 
+    // 同じ配列を回る組があると、片方の要素への追記がもう片方から見える
+    Node** roots = calloc(count, sizeof(Node*));
+    int nroots = 0;
+    for (Node* source = sources; source; source = source->next) {
+        roots[nroots++] = iteration_root(source);
+    }
+
     for (Node* source = sources, *target = targets; source; target = target->next) {
         Node* next = source->next;
         source->next = NULL;
@@ -2858,10 +2986,20 @@ static Type* check_zip_for(Node* node) {
         }
 
         bool discard = is_discard_target(target);
-        Node* writeback = discard ? NULL : find_var_assign(user_body, target);
-        bool writes = writeback != NULL;
         bool snapshot = !str && !(is_borrowable_place(lane.init)
                 && place_borrow_kind(lane.init) != BORROW_RO);
+        if (!discard && !str && !snapshot && !is_frozen_source(current_fn, lane.init)) {
+            Node* root = iteration_root(lane.init);
+            int same = 0;
+            for (int i = 0; root && i < nroots; i++) {
+                same += roots[i] && is_loop_var(roots[i], root);
+            }
+            if (same == 1) {
+                mark_loop_iadd(user_body, target, iterable->elem, lane.init);
+            }
+        }
+        Node* writeback = discard ? NULL : find_var_assign(user_body, target);
+        bool writes = writeback != NULL;
         if (str) {
             pin_iteration_root(node, lane.init);
         }
@@ -2982,6 +3120,7 @@ static Type* check_zip_for(Node* node) {
         stmt_chain_tail(user_body)->next = make_zip_writeback(first_wb);
     }
     free(writebacks);
+    free(roots);
     if (node->els) {
         rewrite_breaks_stmt(user_body, (int)node->val, 0);
     }

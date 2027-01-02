@@ -2553,7 +2553,45 @@ static void check_packed_store(Node* left, V val) {
     fail_if(bad, left, SPELL_ERR_RANGE, NULL);
 }
 
+// 配列の `x += y`（iadd_inplace）。`x = x + y` の連結を作らず、x の末尾へ
+// y の要素を足す。評価順は複合代入の代入と同じ（退避と範囲検査、y、格納先）
+static V gen_array_iadd(Node* node) {
+    Node* left = node->left_child;
+    Type* type = left->type;
+    char k;
+    V place, cached_array;
+    if (node->opassign_hoisted) {
+        place = mutation_place(left, &k, &cached_array);
+    }
+    V source = gen_expr(node->right_child->args);
+    // 要素が所有物を持つ配列は、束縛と同じ複製を作ってから要素を移す
+    bool owned = type->elem->kind == TY_ARRAY
+        || (can_drop(type->elem) && !is_inline_tuple(type->elem));
+    if (owned) {
+        source = copy_value(source, type);
+    }
+    if (!node->opassign_hoisted || node->reresolve) {
+        place = mutation_place(node->reresolve ? node->reresolve : left, &k, &cached_array);
+    }
+    if (strcmp(cached_array.s, "null")) {
+        rt_call('v', "spell_rangesum_invalidate", "p", cached_array);
+    }
+    emit_location(node->tok);
+    V array = load_place(place, 'p');
+    V result = rt_call('p', "spell_array_extend", "ppii", array, source,
+        v_const(elem_stride(type)), v_const(node->iadd_free_old));
+    store_place(place, 'p', result);
+    if (owned) {
+        // 要素は移したので、複製の外側のブロックだけを解放する
+        rt_call('v', "spell_array_free", "pi", source, v_const(0));
+    }
+    return result;
+}
+
 static V gen_assign(Node* node) {
+    if (node->iadd_inplace) {
+        return gen_array_iadd(node);
+    }
     Node* left = node->left_child;
     Type* rt = node->right_child->type;
     char k;

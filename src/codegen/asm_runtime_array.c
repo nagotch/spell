@@ -1015,3 +1015,122 @@ void asm_emit_rangesum_runtime_helpers(bool used_rangesum,
     }
     emit_rs_descs();
 }
+
+// `[T] += [T]` の追記: rdi = 左辺の配列（要素0の位置）、rsi = 右辺、
+// rdx = 要素の幅、rcx = 成長時に古いブロックを解放するか。戻り値は
+// 追記後の配列。容量が足りなければ倍に広げた新しいブロックへ移すので、
+// 呼び出し側は格納先へ書き戻す。右辺が左辺と同じ配列なら、長さは
+// 追記前の値で、写し元は移動後のブロックになる
+void asm_emit_rt_array_extend(void) {
+    bool cache = layout_rangesum_cache_active();
+    int header = layout_array_header_bytes();
+    int word = layout_word_bytes();
+    int grow = cg_new_label();
+    int copy = cg_new_label();
+    int cap_ready = cg_new_label();
+    int cap_min = cg_new_label();
+    int keep = cg_new_label();
+    int moved = cg_new_label();
+    int done = cg_new_label();
+    printf("__rt_spell_array_extend:\n");
+    printf("mov rax, rdi\n");
+    printf("cmp qword ptr [rsi-%d], 0\n", word);
+    printf("je .L%d\n", done);
+    // 5本の退避で rsp は 16 バイト境界になる
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("push r15\n");
+    int saved_depth = cg_set_stack_depth(6);
+    printf("mov rbx, rdi\n");           // 左辺
+    printf("mov r12, rsi\n");           // 写し元
+    printf("mov r13, rdx\n");           // 要素の幅
+    printf("mov r14, [rdi-%d]\n", word); // 追記前の長さ
+    printf("mov r15, rcx\n");           // 古いブロックを解放するか
+    printf("mov rax, [rsi-%d]\n", word);
+    printf("sub rsp, 16\n");
+    cg_set_stack_depth(8);
+    printf("mov [rsp], rax\n");         // 追記する要素数
+    printf("add rax, r14\n");
+    printf("cmp rax, [rbx-%d]\n", 2 * word);
+    printf("ja .L%d\n", grow);
+    if (cache) {
+        printf("cmp qword ptr [rbx-%d], 1\n", header);
+        printf("jbe .L%d\n", copy);
+        printf("mov rdi, [rbx-%d]\n", header);
+        printf("mov qword ptr [rbx-%d], 0\n", header);
+        cg_emit_rt_call("free");
+    }
+    printf("jmp .L%d\n", copy);
+
+    // 新しい容量は max(2 * cap, 必要な長さ, 8)
+    printf(".L%d:\n", grow);
+    printf("mov rcx, [rbx-%d]\n", 2 * word);
+    printf("add rcx, rcx\n");
+    printf("cmp rcx, rax\n");
+    printf("cmovb rcx, rax\n");
+    printf("cmp rcx, 8\n");
+    printf("jae .L%d\n", cap_min);
+    printf("mov rcx, 8\n");
+    printf(".L%d:\n", cap_min);
+    printf("mov [rsp+8], rcx\n");
+    printf("mov rdi, rcx\n");
+    printf("imul rdi, r13\n");
+    printf("add rdi, %d\n", header);
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+8]\n");
+    asm_emit_array_alloc_check("rcx");
+    emit_array_header_init("rax", "rcx", "r14");
+    printf("add rax, %d\n", header);
+    if (cache) {
+        // 区間和のキャッシュ禁止は新しいブロックへ引き継ぐ
+        printf("cmp qword ptr [rbx-%d], 1\n", header);
+        printf("jne .L%d\n", cap_ready);
+        printf("mov qword ptr [rax-%d], 1\n", header);
+        printf(".L%d:\n", cap_ready);
+    }
+    printf("mov [rsp+8], rax\n");
+    printf("mov rdi, rax\n");
+    printf("mov rsi, rbx\n");
+    printf("mov rdx, r14\n");
+    printf("imul rdx, r13\n");
+    cg_emit_rt_call("memcpy");
+    printf("cmp r12, rbx\n");
+    printf("cmove r12, [rsp+8]\n");
+    if (cache) {
+        printf("cmp qword ptr [rbx-%d], 1\n", header);
+        printf("jbe .L%d\n", keep);
+        printf("mov rdi, [rbx-%d]\n", header);
+        printf("mov qword ptr [rbx-%d], 0\n", header);
+        cg_emit_rt_call("free");
+        printf(".L%d:\n", keep);
+    }
+    printf("test r15, r15\n");
+    printf("jz .L%d\n", moved);
+    printf("lea rdi, [rbx-%d]\n", header);
+    cg_emit_rt_call("free");
+    printf(".L%d:\n", moved);
+    printf("mov rbx, [rsp+8]\n");
+
+    printf(".L%d:\n", copy);
+    printf("mov rdi, r14\n");
+    printf("imul rdi, r13\n");
+    printf("add rdi, rbx\n");
+    printf("mov rsi, r12\n");
+    printf("mov rdx, [rsp]\n");
+    printf("imul rdx, r13\n");
+    cg_emit_rt_call("memcpy");
+    printf("add r14, [rsp]\n");
+    printf("mov [rbx-%d], r14\n", word);
+    printf("mov rax, rbx\n");
+    printf("add rsp, 16\n");
+    printf("pop r15\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf(".L%d:\n", done);
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}

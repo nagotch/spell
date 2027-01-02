@@ -375,6 +375,35 @@ RT void* spell_array_grow(void* data, i64 stride, i64 free_old) {
     return result;
 }
 
+// `a += b` の追記。b の要素のバイト列を a の末尾へ写し、a の位置を返す。所有する
+// 要素は呼び出し側が先に複製した b を渡す。b は a 自身でもよいので、長さを先に
+// 読む。容量は足りなければ 2 倍以上に広げる（append と同じく realloc は使わず、
+// free_old のときだけ旧ブロックを解放する）
+RT void* spell_array_extend(void* data, void* source, i64 stride, i64 free_old) {
+    ArrayHeader* h = header_of(data);
+    i64 len = h->len, added = header_of(source)->len;
+    if (added == 0) return data;
+    // 2 つの長さはどちらも確保済みの配列のものなので、和はあふれない
+    i64 total = len + added;
+    if (total > h->cap) {
+        i64 cap = h->cap * 2;
+        if (cap < total) cap = total;
+        if (cap < 8) cap = 8;
+        void* result = block_alloc(cap, stride, 0);
+        if (spell_rangesum_enabled && *cache_of(h) == 1) *cache_of(header_of(result)) = 1;
+        memcpy(result, data, (size_t)len * (size_t)stride);
+        if (source == data) source = result;
+        if (free_old) free_array_block(h);
+        data = result;
+        h = header_of(data);
+    } else if (spell_rangesum_enabled) {
+        discard_cache(h, 0);
+    }
+    memcpy((char*)data + len * stride, source, (size_t)added * (size_t)stride);
+    h->len = total;
+    return data;
+}
+
 // 配列の構造複製（cap = len）。depth は内側の配列をあと何段複製するか、
 // stride は最も内側の要素の幅
 RT void* spell_array_copy(void* data, i64 depth, i64 stride) {

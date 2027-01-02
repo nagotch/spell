@@ -1369,6 +1369,40 @@ bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def) {
     return stable;
 }
 
+// 複合代入の退避（基底と添え字の一時スロットへの代入）を外した、場所の形の写し
+static Node* unstashed_place(Node* n) {
+    if (n->kind == ND_ASSIGN && n->no_bind_copy) {
+        return unstashed_place(n->right_child);
+    }
+    if (!is_path_step(n)) {
+        return n;
+    }
+    Node* copy = malloc(sizeof(Node));
+    *copy = *n;
+    copy->left_child = unstashed_place(n->left_child);
+    return copy;
+}
+
+// 配列の `x += y` は `x = x.__add__(y)` の形で検査してある。y の評価が x の値を
+// 書き換えないなら、先に x を読んで連結するのと、y を評価してから x の末尾へ
+// 足すのは同じ結果になる
+static void mark_array_iadd(Node* n, void* ctx) {
+    Function* fn = ctx;
+    Node* add = n->right_child;
+    if (n->kind != ND_ASSIGN || !n->from_opassign || !n->left_child->type
+            || n->left_child->type->kind != TY_ARRAY || !add || add->kind != ND_MCALL
+            || add->builtin || !add->func || !add->func->from_prelude || !add->func->klass
+            || !add->func->klass->type || add->func->klass->type->kind != TY_ARRAY
+            || add->func->len != 7 || memcmp(add->func->name, "__add__", 7)
+            || !add->args || add->args->next) {
+        return;
+    }
+    Effect e = { 0 };
+    effect_of_list(&e, fn, add->args);
+    n->iadd_candidate = !borrow_conflicts(fn, unstashed_place(n->left_child), &e);
+    effect_free(&e);
+}
+
 void effect_analysis(Function* prog) {
     pinned_slot_types.count = 0;
     pinned_record_types.count = 0;
@@ -1389,4 +1423,9 @@ void effect_analysis(Function* prog) {
     }
     effect_summaries(prog);
     detach_nodes(prog);
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            ast_walk(fn->body, mark_array_iadd, fn);
+        }
+    }
 }
