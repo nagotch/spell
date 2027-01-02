@@ -303,12 +303,13 @@ static bool builtin_ordered(Type* t) {
 
 // `#[unchecked]` の関数の添え字を検査なしにするか。第 1 型引数（配列の要素型・
 // Dict のキー型）に利用者の `__lt__` や `__eq__` があると、比較が矛盾して
-// 範囲外へ出うるので、検査を残す
+// 範囲外へ出うるので、検査を残す。型引数の無いクラス（Range・SegTreeBeats）は
+// 利用者の比較が入らない
 static bool index_unchecked(Function* fn) {
     if (!fn || !fn->attr_unchecked || debug_checks) {
         return false;
     }
-    return !fn->klass || builtin_ordered(fn->klass->targs[0]);
+    return !fn->klass || !fn->klass->targ_count || builtin_ordered(fn->klass->targs[0]);
 }
 
 static void fn_begin(Function* fn) {

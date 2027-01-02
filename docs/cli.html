@@ -226,8 +226,11 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
 <ul>
   <li><code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>find_if</code>・<code>scan</code>・<code>min_by</code>・<code>max_by</code>・<code>sum(f)</code> は要素数回、<code>sort_by</code>・<code>sorted_by</code>・<code>sort_with</code>・<code>sorted_with</code> はソートの回数を掛けます。</li>
   <li><code>first_true</code> / <code>last_true</code> は範囲の長さの対数回です。</li>
+  <li><code>for p in perms(n)</code> / <code>for p in a.perms</code> は長さの階乗回（<code>n!</code>）、<code>next_perm</code> / <code>prev_perm</code> は 1 回 O(n) です。<code>while a.next_perm()</code> の回数は見積もりません（未推定）。要素がスカラーでない配列の順列は未推定です。</li>
+  <li><code>digits</code> / <code>to_base</code> は値の桁数（O(log x)、値の上限が分からなければ 64 桁以下）、<code>from_digits</code> / <code>from_base</code> は長さに比例します。</li>
   <li><code>a.compress</code> と <code>Compress(a)</code> は <code>sorted</code> と同じ整列の費用です。<code>Compress</code> の <code>id</code> / <code>has</code> / <code>lower_bound</code> / <code>upper_bound</code> は O(log M)、<code>val</code> / <code>cc[i]</code> / <code>len</code> は O(1)、<code>map(xs)</code> は O(|xs| log M) です。<code>str</code> など比較が O(1) でない要素は、<code>sorted</code> と同じく未推定です。</li>
   <li><code>SegTree</code> / <code>LazySegTree</code> は構築時に渡した結合・作用・合成の費用を、<code>set</code>・<code>prod</code>・<code>apply</code> などの O(log n) 回に掛けます。<code>SegTree</code> の <code>t[i]</code> は <code>get</code> と同じ O(1)、<code>t[i] = x</code> は <code>set</code> と同じです。結合などの本体が大域の配列の大きさに依存する場合は未推定です。</li>
+  <li><code>SegTreeBeats</code> の構築は O(n)、<code>chmin</code> / <code>chmax</code> は操作列全体で均した O(log<sup>2</sup> n)、<code>add</code>・<code>assign</code>・<code>sum</code>・<code>min</code>・<code>max</code> と <code>t[i]</code> の読み書きは O(log n)、<code>all_sum</code> / <code>all_min</code> / <code>all_max</code> は O(1) です。</li>
   <li>変数に入れた関数を渡した場合と、渡した関数が大域や <code>rw</code> の値を書き換える場合は未推定です。</li>
 </ul>
 <p>

@@ -1,0 +1,164 @@
+# 進数変換 `digits` / `from_digits` / `to_base` / `from_base`
+
+=== radix-digits
+# rule: R-DIGITS
+--- run
+def main():
+    print(13.digits(2))
+    print(0.digits(2), 0.digits(16).len)
+    print(5.digits(2, 4))
+    print(0.digits(7, 3))
+    # 桁数が len より多いときは全桁を返す
+    print(5.digits(2, 2))
+    print(5.digits(2, 0), 5.digits(2, -3))
+    print(1000000.digits(1000))
+    b = 10
+    x = 123456
+    print(x.digits(b).sum, x.digits(b).rev.from_digits(b))
+    for d in 13.digits(2):
+        print(d, end=" ")
+    print("")
+    print([1, 1, 0, 1].from_digits(2))
+    e: [int] = []
+    print(e.from_digits(2), [].from_digits(3))
+    # 各要素の範囲は調べない
+    print([1, 12].from_digits(10))
+    hi = 9223372036854775807
+    print(hi.digits(2).len, hi.digits(2).from_digits(2) == hi)
+    print(hi.digits(hi), hi.digits(hi - 1))
+--- out
+1 1 0 1
+0 1
+0 1 0 1
+0 0 0
+1 0 1
+1 0 1 1 0 1
+1 0 0
+21 654321
+1 1 0 1 
+13
+0 0
+22
+63 true
+1 0 1 1
+
+=== radix-str
+# rule: R-TO-BASE
+--- run
+def main():
+    print(255.to_base(16), (-255).to_base(2), 0.to_base(36), 35.to_base(36), -7.to_base(10).len if false else 0)
+    print("ff".from_base(16), "FF".from_base(16), "-101".from_base(2), "+z".from_base(36))
+    print("-0".from_base(2), "007".from_base(8), "Zz".from_base(36))
+    hi = 9223372036854775807
+    lo = -hi - 1
+    print(lo.to_base(2))
+    print(lo.to_base(10), hi.to_base(36))
+    print(lo.to_base(2).from_base(2), hi.to_base(36).from_base(36), lo.to_base(36).from_base(36))
+    print("-9223372036854775808".from_base(10), "9223372036854775807".from_base(10))
+    # 全ての進数で往復し、10 進は文字列化と一致する
+    values = [0, 1, -1, 2, 35, 36, 37, -36, 1000000007, -998244353, hi, lo, lo + 1]
+    ok = true
+    for v in values:
+        if v.to_base(10) != f"{v}": ok = false
+        for b in 2..=36:
+            s = v.to_base(b)
+            if s.from_base(b) != v or s.upper.from_base(b) != v: ok = false
+            if v >= 0 and v.digits(b).from_digits(b) != v: ok = false
+    for v in -300..300:
+        for b in 2..=36:
+            if v.to_base(b).from_base(b) != v: ok = false
+    print(ok)
+--- out
+ff -11111111 0 z 0
+255 255 -5 35
+0 7 1295
+-1000000000000000000000000000000000000000000000000000000000000000
+-9223372036854775808 1y2p0ij32e8e7
+-9223372036854775808 9223372036854775807 -9223372036854775808
+-9223372036854775808 9223372036854775807
+true
+
+=== radix-digits-base
+--- runtime-error
+print(5.digits(1))
+--- message
+エラー: digits の進数は 2 以上でなければなりません
+
+=== radix-digits-negative
+--- runtime-error
+print((-1).digits(2))
+--- message
+エラー: digits は負の整数には使えません
+
+=== radix-from-digits-base
+--- runtime-error
+print([1].from_digits(1))
+--- message
+エラー: from_digits の進数は 2 以上でなければなりません
+
+=== radix-to-base-low
+--- runtime-error
+print(5.to_base(1))
+--- message
+エラー: to_base の進数は 2 以上 36 以下でなければなりません
+
+=== radix-to-base-high
+--- runtime-error
+print(5.to_base(37))
+--- message
+エラー: to_base の進数は 2 以上 36 以下でなければなりません
+
+=== radix-from-base-base
+--- runtime-error
+print("1".from_base(37))
+--- message
+エラー: from_base の進数は 2 以上 36 以下でなければなりません
+
+=== radix-from-base-empty
+--- runtime-error
+print("".from_base(2))
+--- message
+エラー: from_base の文字列に数字がありません
+
+=== radix-from-base-sign-only
+--- runtime-error
+print("-".from_base(2))
+--- message
+エラー: from_base の文字列に数字がありません
+
+=== radix-from-base-digit
+--- runtime-error
+print("2".from_base(2))
+--- message
+エラー: from_base の文字列に進数外の文字があります
+
+=== radix-from-base-space
+--- runtime-error
+print("1 ".from_base(10))
+--- message
+エラー: from_base の文字列に進数外の文字があります
+
+=== radix-from-base-double-sign
+--- runtime-error
+print("--1".from_base(10))
+--- message
+エラー: from_base の文字列に進数外の文字があります
+
+=== radix-from-base-overflow
+--- runtime-error
+print("9223372036854775808".from_base(10))
+--- message
+エラー: from_base の値が int の範囲を超えています
+
+=== radix-from-base-underflow
+--- runtime-error
+print("-9223372036854775809".from_base(10))
+--- message
+エラー: from_base の値が int の範囲を超えています
+
+=== radix-from-base-too-long
+--- runtime-error
+print("100000000000000000000".from_base(36))
+--- message
+エラー: from_base の値が int の範囲を超えています
+

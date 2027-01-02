@@ -2185,8 +2185,38 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
   <tr><td><code>__str__</code></td><td>10進表記</td></tr>
   <tr><td><code>popcount</code> <code>ctz</code></td><td>立っている bit の数と、最下位の立っている bit の位置（0 のとき 64）。プロパティ。命令 <code>popcnt</code> / <code>bsf</code> で実行される。<a href="#search-bit-全探索">bit 全探索</a></td></tr>
   <tr><td><code>bit(i)</code> <code>bools(n)</code></td><td><code>i</code> 番目の bit が立っているか（<code>bool</code>）と、下位 <code>n</code> 個の bit の <code>[bool]</code></td></tr>
+  <tr><td><code>digits(b)</code> <code>digits(b, len)</code> <code>to_base(b)</code></td><td><code>b</code> 進法の桁の配列（上位が先頭）と文字列。<a href="#search-進数変換-digits-to_base">進数変換</a></td></tr>
   <tr><td><code>bits</code> <code>submasks</code></td><td>立っている bit の位置とサブマスクを昇順に並べた <code>[int]</code>（プロパティ）。<code>for</code> の反復対象では確保なしのループに展開される</td></tr>
 </table>
+
+<h3 id="search-進数変換-digits-to_base">進数変換 <code>digits</code> / <code>from_digits</code> / <code>to_base</code> / <code>from_base</code></h3>
+<p class="see">ライブラリ: <a href="lib/int.html"><code>int</code></a></p>
+<p>
+  整数と桁の配列は <code>x.digits(b)</code> / <code>ds.from_digits(b)</code>、整数と文字列は <code>x.to_base(b)</code> / <code>s.from_base(b)</code> で変換します。
+  桁の配列は上位の桁が先頭です。
+</p>
+<ul>
+  <li data-rule="R-DIGITS"><code>x.digits(b)</code> は非負の <code>x</code> を <code>b &gt;= 2</code> 進法の <code>[int]</code> にします（<code>0</code> は <code>[0]</code>）。<code>x.digits(b, len)</code> は長さ <code>len</code> まで先頭を 0 で埋め、桁が多いときは全桁を返します。<code>ds.from_digits(b)</code> はホーナー法で整数にし（空は 0）、各要素の範囲は調べません。<code>b &lt; 2</code> と負の <code>x</code> は実行時エラーです。</li>
+  <li data-rule="R-TO-BASE"><code>x.to_base(b)</code> は <code>2 &lt;= b &lt;= 36</code> の小文字の文字列にします（負の数は <code>-</code> 付き）。<code>s.from_base(b)</code> は大文字と小文字、先頭の <code>-</code> / <code>+</code> を受け付けます。範囲外の <code>b</code>、空文字列、進数外の文字、<code>int</code> に収まらない値は実行時エラーです。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — 進数変換</figcaption>
+<pre>print(13.digits(2))
+print(5.digits(2, 4))
+print([1, 1, 0, 1].from_digits(2))
+print(255.to_base(16), (-5).to_base(2))
+print("FF".from_base(16), "-101".from_base(2))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 1 0 1
+0 1 0 1
+13
+ff -101
+255 -5</pre>
+</figure>
 
 <h3 id="search-inf">inf</h3>
 <p>
@@ -2745,6 +2775,39 @@ print(iota(a.len).sorted_by(i =&gt; a[i]))</pre>
 1 2 0</pre>
 </figure>
 
+<h3 id="search-順列の全列挙-perms-next_perm">順列の全列挙 <code>perms</code> / <code>next_perm</code></h3>
+<p class="see">ライブラリ: <a href="lib/perms.html"><code>perms</code></a></p>
+<p>
+  順列の全探索は <code>for p in perms(n):</code>（<code>0</code> から <code>n - 1</code> の順列）か <code>for p in a.perms:</code>（配列 <code>a</code> の順列）で書きます。
+  順列は辞書順に 1 つずつ作るので、全体の配列は作りません。配列をその場で次や前の順列に進めるには <code>next_perm</code> / <code>prev_perm</code> を使います。
+</p>
+<ul>
+  <li data-rule="R-NEXT-PERM"><code>a.next_perm()</code> は <code>a</code> を辞書順で次の順列にその場で書き換えて <code>true</code> を返します。最後の順列（降順）なら昇順に戻して <code>false</code> を返します。<code>a.prev_perm()</code> はその逆です。重複する要素があっても異なる順列を 1 回ずつ辿り、空と 1 要素は <code>false</code> です。要素型に <code>__lt__</code> が必要です。</li>
+  <li data-rule="R-PERMS"><code>perms(n)</code> は <code>n == 0</code> なら空の順列を 1 回、<code>n &lt; 0</code> なら何も返しません。<code>a.perms</code> は昇順に並べた状態から異なる順列だけを返し、<code>a</code> は変わりません。渡される順列は毎回独立した値なので、書き換えや保存は次の周回に影響しません。ループ変数そのものへの代入はできません。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — perms / next_perm</figcaption>
+<pre>for p in perms(3):
+    if p[0] &lt; p[1]:
+        print(p)
+for p in [2, 1, 1].perms:
+    print(p)
+a = [1, 3, 2]
+print(a.next_perm(), a)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 1 2
+0 2 1
+1 2 0
+1 1 2
+1 2 1
+2 1 1
+true 2 1 3</pre>
+</figure>
+
 <h3 id="search-二分探索-first_true-last_true">二分探索 <code>first_true</code> / <code>last_true</code></h3>
 <p class="see">ライブラリ: <a href="lib/first_true.html"><code>first_true / last_true</code></a></p>
 <p>
@@ -2996,16 +3059,18 @@ print(y, q.to_array())</pre>
   <tr><td><code>len</code> / <code>__bool__</code></td><td>要素数／空でなければ真</td></tr>
 </table>
 
-<h3 id="search-segtree-lazysegtree-dsu">SegTree / LazySegTree / DSU</h3>
-<p class="see">ライブラリ: <a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a>、<a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a>、<a href="lib/dsu.html"><code>DSU</code></a></p>
+<h3 id="search-segtree-lazysegtree-dsu">SegTree / LazySegTree / SegTreeBeats / DSU</h3>
+<p class="see">ライブラリ: <a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a>、<a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a>、<a href="lib/segtreebeats.html"><code>SegTreeBeats</code></a>、<a href="lib/dsu.html"><code>DSU</code></a></p>
 <p>
   いずれも通常の <code>class</code>（参照クラス）で、<code>private</code> のフィールドを持ちます。添字・区間の範囲外アクセスは検査されません
-  （<code>DSU</code> は配列の添え字エラーになる範囲もあります）。
+  （<code>DSU</code> は配列の添え字エラーになる範囲もあります。<code>SegTreeBeats</code> は区間のはみ出した部分を無視し、
+  1 点の添字の範囲外を実行時エラー「エラー: SegTreeBeats の添え字が範囲外です」にします）。
 </p>
 <table>
   <tr><th>型</th><th>内容</th></tr>
   <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td><code>SegTree(n, e, op)</code> / <code>SegTree(a, e, op)</code> で構築。<code>set(i, x)</code> / <code>get(i)</code>（<code>t[i] = x</code> / <code>t[i]</code> とも書ける。負の添字は末尾から数えないので使えない）/ <code>prod(l, r)</code>（半開区間）/ <code>all_prod</code> / <code>max_right(l, pred)</code> / <code>min_left(r, pred)</code>。点更新と区間積が O(log n)</td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>作用の単位元・適用・合成を渡して構築。<code>apply(i, f)</code> / <code>apply(l, r, f)</code> を加えた遅延セグメント木。<code>get</code> / <code>prod</code> は引数経由で呼ぶには <code>rw</code> が必要</td></tr>
+  <tr><td><a href="lib/segtreebeats.html"><code>SegTreeBeats</code></a></td><td><code>int</code> 専用。<code>SegTreeBeats(n)</code>（全要素 0）/ <code>SegTreeBeats(a)</code> で構築。区間の <code>chmin</code> / <code>chmax</code> / <code>add</code> / <code>assign</code> と <code>sum</code> / <code>min</code> / <code>max</code>（区間は <code>(l, r)</code> か <code>l..r</code>。空区間の <code>sum</code> は 0、<code>min</code> は <code>INT_MAX</code>、<code>max</code> は <code>INT_MIN</code>）、<code>all_sum</code> / <code>all_min</code> / <code>all_max</code>、<code>t[i]</code> の読み書き。<code>chmin</code> / <code>chmax</code> は償却 O(log<sup>2</sup> n)、ほかは O(log n)。<code>sum</code> / <code>min</code> / <code>max</code> は引数経由で呼ぶには <code>rw</code> が必要</td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td><code>DSU(n)</code>。<code>find(x)</code> / <code>merge(x, y)</code>（変化したら真）/ <code>same(x, y)</code> / <code>size(x)</code> / <code>groups()</code>。ほぼ定数時間</td></tr>
 </table>
 
@@ -3461,6 +3526,12 @@ false 0</pre>
   <tr><td><code>エラー: 分数の演算が桁あふれしました</code></td><td><code>frac</code> の演算で分子・分母が <code>int</code> の範囲を超えたとき</td></tr>
   <tr><td><code>エラー: decimal の桁数は0以上でなければなりません</code></td><td><code>frac.decimal(k)</code> の <code>k</code> が負</td></tr>
   <tr><td><code>エラー: Range.step の幅は正の整数でなければなりません</code></td><td>実行時に決まる <code>(a..b).step(k)</code> の <code>k</code> が 0 以下（定数の 0 以下はコンパイルエラー。debug ではライブラリ内の位置と呼び出し元が付く）</td></tr>
+  <tr><td><code>エラー: digits の進数は 2 以上でなければなりません</code> / <code>エラー: from_digits の進数は 2 以上でなければなりません</code></td><td><code>digits</code> / <code>from_digits</code> の <code>b</code> が 2 未満</td></tr>
+  <tr><td><code>エラー: digits は負の整数には使えません</code></td><td>負の整数の <code>digits</code></td></tr>
+  <tr><td><code>エラー: to_base の進数は 2 以上 36 以下でなければなりません</code> / <code>エラー: from_base の進数は 2 以上 36 以下でなければなりません</code></td><td><code>to_base</code> / <code>from_base</code> の <code>b</code> が範囲外</td></tr>
+  <tr><td><code>エラー: from_base の文字列に数字がありません</code></td><td>空文字列か符号だけの文字列の <code>from_base</code></td></tr>
+  <tr><td><code>エラー: from_base の文字列に進数外の文字があります</code></td><td><code>from_base</code> の文字列に、進数で使えない文字（空白を含む）がある</td></tr>
+  <tr><td><code>エラー: from_base の値が int の範囲を超えています</code></td><td><code>from_base</code> の結果が <code>int</code> に収まらない（提出モードでも検査する）</td></tr>
 </table>
 
 <p>
@@ -3472,7 +3543,7 @@ false 0</pre>
 <p>
   起動時に読み込まれる標準ライブラリ（<code>src/std/*.sp</code>。<code>prelude.sp</code> はそれらを読み込むだけです）が定義する型と関数の全一覧です。各項目の詳しい仕様はリンク先の節にあります。名前からは、使い方と例を載せた<a href="lib/index.html">ライブラリ</a>の個別ページへも飛べます。
   <code>print</code> / <code>eprint</code> / <code>exit</code> は prelude の関数ではなく、コンパイラが直接書き換える組み込みです（<a href="#s13">§13</a>）。<code>min</code> / <code>max</code> も組み込みで、可変引数を受けます。
-  <code>Dict</code>・<code>Heap</code>・<code>LazySegTree</code>・各反復子・<code>mint99</code>・<code>mint17</code>・<code>frac</code> などの内部状態を持つフィールドは <code>private</code> で、クラス外から読み書きできません。
+  <code>Dict</code>・<code>Heap</code>・<code>LazySegTree</code>・<code>SegTreeBeats</code>・各反復子・<code>mint99</code>・<code>mint17</code>・<code>frac</code> などの内部状態を持つフィールドは <code>private</code> で、クラス外から読み書きできません。
 </p>
 
 <h3 id="search-型-クラス">型・クラス</h3>
@@ -3481,9 +3552,11 @@ false 0</pre>
   <tr><td><a href="lib/int.html"><code>int</code></a></td><td>整数</td><td><a href="#search-int">§09</a></td></tr>
   <tr><td><a href="lib/bool.html"><code>bool</code></a></td><td>真偽値</td><td><a href="#search-bool">§09</a></td></tr>
   <tr><td><a href="lib/str.html"><code>str</code></a></td><td>文字列</td><td><a href="#search-str">§09</a></td></tr>
-  <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>pop</code> / <code>sort</code> / <code>sorted</code> / <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>unique</code> / <code>compress</code> / <code>cumsum</code> / <code>scan</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> などのメソッドを持つ）</td><td><a href="#search-配列-t">§09</a></td></tr>
+  <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>pop</code> / <code>sort</code> / <code>sorted</code> / <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>unique</code> / <code>compress</code> / <code>cumsum</code> / <code>scan</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> / <code>next_perm</code> / <code>prev_perm</code> / <code>perms</code> / <code>from_digits</code> などのメソッドを持つ）</td><td><a href="#search-配列-t">§09</a></td></tr>
   <tr><td><a href="lib/range.html"><code>Range</code></a></td><td>範囲（<code>a..b</code> / <code>a..=b</code> が作る。<code>to_array</code> で <code>[int]</code> にできる）</td><td><a href="#search-range">§10</a></td></tr>
   <tr><td><a href="lib/range.html"><code>RangeIter</code></a></td><td><code>Range</code> の反復子</td><td><a href="#search-反復プロトコル">§10</a></td></tr>
+  <tr><td><a href="lib/perms.html"><code>Permutations&lt;T&gt;</code></a></td><td>順列の反復対象（<code>perms(n)</code> / <code>a.perms</code> が返す）</td><td><a href="#search-順列の全列挙-perms-next_perm">§10</a></td></tr>
+  <tr><td><a href="lib/perms.html"><code>PermutationIter&lt;T&gt;</code></a></td><td><code>Permutations</code> の反復子</td><td><a href="#search-順列の全列挙-perms-next_perm">§10</a></td></tr>
   <tr><td><a href="lib/str.html"><code>StrIter</code></a></td><td><code>str</code> の反復子（1文字ずつの <code>str</code> を返す）</td><td><a href="#search-反復プロトコル">§10</a></td></tr>
   <tr><td><a href="lib/array.html"><code>ArrayIter&lt;T&gt;</code></a></td><td>配列の反復子</td><td><a href="#search-反復プロトコル">§10</a></td></tr>
   <tr><td><a href="lib/dict.html"><code>DictIter&lt;K&gt;</code></a></td><td><code>Dict</code> のキー反復子（挿入順）</td><td><a href="#search-反復プロトコル">§10</a></td></tr>
@@ -3495,6 +3568,7 @@ false 0</pre>
   <tr><td><a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></td><td>両端キュー</td><td><a href="#search-deque-t-両端キュー">§11</a></td></tr>
   <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)。<code>max_right</code> / <code>min_left</code> で木の上の二分探索）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#search-segtree-lazysegtree-dsu">§11</a></td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#search-segtree-lazysegtree-dsu">§11</a></td></tr>
+  <tr><td><a href="lib/segtreebeats.html"><code>SegTreeBeats</code></a></td><td>Segment Tree Beats（<code>int</code> の区間 <code>chmin</code> / <code>chmax</code> / <code>add</code> / <code>assign</code> と区間の和・最小・最大）</td><td><a href="#search-segtree-lazysegtree-dsu">§11</a></td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>merge</code> は併合して変化があれば <code>true</code>）</td><td><a href="#search-segtree-lazysegtree-dsu">§11</a></td></tr>
   <tr><td><a href="lib/compress.html"><code>Compress&lt;T&gt;</code></a></td><td>座標圧縮の対応表（値と昇順の番号を相互に引く。<code>id</code> は O(log M)）。値セマンティクス（<code>value class</code>）</td><td><a href="#search-compress">§11</a></td></tr>
   <tr><td><a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></td><td>優先度付きキュー（既定は最小ヒープ。<code>Heap&lt;T&gt;(key)</code> で順序を指定できる。push / pop とも O(log n)）</td><td><a href="#search-heap-t-優先度付きキュー">§11</a></td></tr>
@@ -3529,6 +3603,7 @@ false 0</pre>
   <tr><td><a href="lib/ceil_div.html"><code>ceil_div(a: int, b: int) -&gt; int</code></a></td><td>切り上げ除算（商を正の無限大方向に丸める。<code>b</code> は 0 以外）</td><td><a href="#ceil-div">§05</a></td></tr>
   <tr><td><a href="lib/iota.html"><code>iota(n: int) -&gt; [int]</code></a></td><td><code>0</code> から <code>n - 1</code> までの連番の配列（<code>n &lt;= 0</code> なら空）</td><td><a href="#search-連番の配列-to_array-iota">§10</a></td></tr>
   <tr><td><a href="lib/iota.html"><code>iota(l: int, r: int) -&gt; [int]</code></a></td><td><code>l</code> から <code>r - 1</code> までの連番の配列（<code>l &gt;= r</code> なら空）</td><td><a href="#search-連番の配列-to_array-iota">§10</a></td></tr>
+  <tr><td><a href="lib/perms.html"><code>perms(n: int) -&gt; Permutations&lt;int&gt;</code></a></td><td><code>0</code> から <code>n - 1</code> の順列を辞書順に辿る（<code>n == 0</code> は空の順列を 1 回、<code>n &lt; 0</code> は何もなし）</td><td><a href="#search-順列の全列挙-perms-next_perm">§10</a></td></tr>
   <tr><td><a href="lib/first_true.html"><code>first_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></a></td><td>単調な述語が真になる最小の整数を二分探索（無ければ <code>l..r</code> は <code>r</code>、<code>l..=r</code> は <code>r + 1</code>）</td><td><a href="#search-二分探索-first_true-last_true">§10</a></td></tr>
   <tr><td><a href="lib/first_true.html"><code>last_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></a></td><td>単調な述語が真になる最大の整数を二分探索（無ければ <code>l - 1</code>）</td><td><a href="#search-二分探索-first_true-last_true">§10</a></td></tr>
   <tr><td><a href="lib/args.html"><code>args() -&gt; [str]</code></a></td><td>コマンドライン引数全体</td><td><a href="#search-コマンドライン引数とファイル">§13</a></td></tr>

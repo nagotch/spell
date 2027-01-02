@@ -1359,6 +1359,13 @@ static void drop_snapshot_slot(Node* owner, int off, Type* type) {
     owner->scope_drops = dv;
 }
 
+// 反復子が返した要素を、ループが周回ごとに解放すべきか。prelude の
+// __next__ は毎回独立した値を返すため、受けた側がその値を所有する
+static bool iter_elem_owned(Function* next_fn, Type* elem) {
+    return next_fn->from_prelude && (elem->kind == TY_ARRAY
+        || (elem->kind == TY_TUPLE && !tuple_inline_eligible(elem)));
+}
+
 static void pin_iteration_root(Node* owner, Node* root) {
     while (root->kind == ND_INDEX || (root->kind == ND_MEMBER && !root->func)) {
         root = root->left_child;
@@ -2848,6 +2855,11 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
     if (iter_fn->from_prelude) {
         drop_snapshot_slot(node, (int)node->offset, iter_fn->return_type);
     }
+    // 分解・`.enum` の隠し要素変数は無名で、付け替えや終了時の解放の
+    // 対象にならないため、周回の終わりに解放する
+    if (!var->name && iter_elem_owned(next_fn, elem)) {
+        drop_snapshot_slot(loop_body, var->offset, elem);
+    }
     Node* chain_head;
     if (node->els) {
         // break しなかったときだけ else 節が動くよう、フラグつきでつなぐ
@@ -3543,6 +3555,8 @@ Type* check_comprehension(Node* node, Type* expected) {
         loop->cond = make_mcall(iter_slot_node(node), iklass, has_next_fn, "__has_next__", 12);
     }
     Node* set_var = rl_assign_node(var, read_item, node->tok);
+    // 名前付きのループ変数は、for 文と同じく付け替えのたびに前の要素を解放する
+    set_var->bind_real = var->name && iter_elem_owned(next_fn, elem);
 
     Node* append = create_node(ND_APPEND);
     Node* append_target = create_node(ND_LVAR);
@@ -3588,6 +3602,10 @@ Type* check_comprehension(Node* node, Type* expected) {
 
     Node* loop_body = create_node(ND_BLOCK);
     loop_body->body = set_var;
+    // 無名の隠し要素変数は、周回の終わりに解放する
+    if (!var->name && iter_elem_owned(next_fn, elem)) {
+        drop_snapshot_slot(loop_body, var->offset, elem);
+    }
     if (prefix) {
         // 分解・束縛（と添字の増分）は条件・要素式の評価より前に
         // 毎周実行する

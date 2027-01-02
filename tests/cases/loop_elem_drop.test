@@ -1,0 +1,67 @@
+# 反復子や内包表記が受け取った配列の要素を、周回ごとに解放する
+
+=== loop-elem-drop-comprehension
+# 内包表記のループ変数は、付け替えのたびに前の要素を解放する
+--- run
+def main():
+    rows = [[1] * 100000, [2] * 100000]
+    s = 0
+    for _ in 300:
+        s += [r[0] for r in rows].sum
+        s += [a[0] for a in OrderedSet(rows)].sum
+    print(s)
+--- ulimit-v 131072
+--- out
+1800
+
+=== loop-elem-drop-unpack-enum
+# 分解・`.enum` は無名の隠し変数で要素を受ける
+--- run
+def main():
+    half = [1] * 50000
+    s = 0
+    for _ in 200:
+        d = OrderedSet([[half, half]])
+        for a, b in d:
+            s += a[0] + b[0]
+        for i, p in d.enum:
+            s += i + p[1][0]
+        for x in d.enum:
+            s += x[1][0][0]
+        for i, (a, b) in d.enum:
+            s += i + a[0]
+        s += [a[0] + b[0] for a, b in d].sum
+        s += [i + p[0][0] for i, p in d.enum].sum
+        s += [x[1][1][0] for x in d.enum].sum
+    print(s)
+--- ulimit-v 131072
+--- out
+1800
+
+=== loop-elem-drop-escape
+# 解放する要素を保存・返却しても、別の値として残る
+--- run
+def second(d: OrderedSet<[[int]]>) -> [int]:
+    for a, b in d:
+        return b
+    return []
+
+def main():
+    d = OrderedSet([[[1], [2]], [[3], [4]]])
+    kept: [[int]] = []
+    last: [int] = []
+    for a, b in d:
+        kept <- a
+        last = b
+    pairs = [(a, 1) for a, b in d]
+    whole = [x for x in d.enum]
+    twice = [[p, p] for p in d]
+    print(kept)
+    print(last, second(d), pairs.len, pairs[1][0], whole[1][1], twice[0][1])
+--- out
+1
+3
+4 2 2 3 3
+4 1
+2
+

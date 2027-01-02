@@ -52,6 +52,7 @@
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="segtreebeats.html">SegTreeBeats</a></li>
     <li><a href="dsu.html">DSU</a></li>
     <li><a href="compress.html">Compress&lt;T&gt;</a></li>
     <li><a href="heap.html">Heap&lt;T&gt;</a></li>
@@ -66,6 +67,7 @@
   </ul>
   <p class="side-h">数学と探索</p>
   <ul class="side-list">
+    <li><a href="perms.html">perms</a></li>
     <li><a href="gcd.html">gcd / lcm</a></li>
     <li><a href="ceil_div.html">ceil_div</a></li>
     <li><a href="first_true.html">first_true / last_true</a></li>
@@ -208,6 +210,34 @@ print("")</pre>
   <figcaption>出力</figcaption>
 <pre>8
 0 1 2 3 8 9 10 11 </pre>
+</figure>
+<h2 id="search-進数変換">進数変換</h2>
+<table class="methods">
+  <tr><th>シグネチャ</th><th>内容</th></tr>
+  <tr id="m-digits"><td><code>digits(b: int) -&gt; [int]</code></td><td>非負の整数を <code>b</code> 進法（<code>b &gt;= 2</code>）の桁の配列にする。<b>上位の桁が先頭</b>で、<code>0.digits(b)</code> は <code>[0]</code>。<code>b &lt; 2</code> と負の整数は実行時エラー</td></tr>
+  <tr><td><code>digits(b: int, len: int) -&gt; [int]</code></td><td>長さが <code>len</code> になるまで先頭を 0 で埋める。<code>len</code> は最小の長さで、桁数が <code>len</code> より多いときは切り捨てずに全桁を返す（<code>len</code> が 0 以下なら <code>digits(b)</code> と同じ）</td></tr>
+  <tr id="m-to_base"><td><code>to_base(b: int) -&gt; str</code></td><td><code>b</code> 進法（2 以上 36 以下）の文字列にする。10 以上の桁は小文字の <code>a</code>-<code>z</code>、負の数は先頭に <code>-</code>、0 は <code>"0"</code>。範囲外の <code>b</code> は実行時エラー。負の数のリテラルは <code>(-255).to_base(16)</code> のように括弧で囲む</td></tr>
+</table>
+<p>逆向きは <a href="array.html#m-from_digits">[int].from_digits(b)</a> と <a href="str.html#m-from_base">str.from_base(b)</a> です。</p>
+<figure class="code">
+  <figcaption>例 — 進数変換</figcaption>
+<pre>&lt;&lt; 13.digits(2)
+&lt;&lt; 5.digits(2, 4)
+&lt;&lt; 5.digits(2, 2)
+&lt;&lt; 0.digits(16)
+&lt;&lt; 255.to_base(16)
+&lt;&lt; (-5).to_base(2)
+&lt;&lt; 13.digits(2).from_digits(2)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 1 0 1
+0 1 0 1
+1 0 1
+0
+ff
+-101
+13</pre>
 </figure>
 <h2 id="search-反復">反復</h2>
 <p><code>for i in n</code> のように整数を反復対象にすると、<code>__iter__</code> が <code>RangeIter(0, n, 1, 0)</code> を返し、<code>0</code> から <code>n - 1</code> までを返します。<code>n</code> が 0 以下なら1回も回りません。糖衣の <code>i@n</code> や <code>@n</code> も同じ実体です。</p>

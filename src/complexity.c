@@ -283,6 +283,10 @@ static const Bound* with_numeric(Analysis* a, const Bound* b, Quantity numeric) 
 #define COST_HEAP_LOG   20ULL   /* Heap 35ms @ n=2e5 -> ~20 * log2_bits(n) */
 #define COST_SEARCH_LOG 10ULL   /* Compress.id: 二分探索の 1 段あたり */
 #define COST_TREE_LOG   22ULL   /* SegTree 38ms @ n=2e5 -> ~22 * log2_bits(n) */
+#define COST_BEATS_BUILD 50ULL  /* SegTreeBeats の構築 4.7ms @ n=2e5 -> ~50 * n */
+#define COST_BEATS_LOG  120ULL  /* SegTreeBeats.add 1.1us @ n=2e5 -> ~120 * log2_bits(n) */
+#define COST_BEATS_QUERY 65ULL  /* SegTreeBeats.sum 0.56us @ n=2e5 -> ~65 * log2_bits(n) */
+#define COST_BEATS_LOG2   6ULL  /* add と混ぜた chmin 0.6us @ n=2e5 -> ~6 * log2_bits(n)^2 */
 #define COST_DICT_GET   60ULL   /* Dict lookup 5.4ms @ n=2e5 -> ~60 */
 #define COST_DICT_SET  200ULL   /* Dict insert 19ms @ n=2e5 -> ~200 */
 
@@ -562,7 +566,8 @@ static SizeKind size_kind(const Type* t) {
     if (class_has_lang(t->klass, "range")) return RANGE;
     Container container = container_kind(t->klass);
     if (container) return container == IN_HEAP ? HEAP : DICT;
-    if (class_has_lang(t->klass, "segtree") || class_has_lang(t->klass, "lazy_segtree")) return TREE;
+    if (class_has_lang(t->klass, "segtree") || class_has_lang(t->klass, "lazy_segtree")
+            || class_has_lang(t->klass, "segtree_beats")) return TREE;
     if (class_has_lang(t->klass, "dsu")) return DSU;
     if (class_has_lang(t->klass, "str")) return STRING;
     return SCALAR;
@@ -642,6 +647,17 @@ static const Bound* exponential(Analysis* a, uint64_t base, const Bound* k, Quan
     Quantity value = {saturating_power(base, top.value < 64 ? top.value : 64), top.partial};
     if (same(k, &one) && !top.partial) return with_numeric(a, &one, value);
     return with_numeric(a, atom(a, format(a, "%" PRIu64 "^%s", base, operand_text(a, k))), value);
+}
+
+// k! を表す記号。k の値の上限が分かれば数値も持つ
+static const Bound* factorial(Analysis* a, const Bound* k) {
+    uint64_t value = 1;
+    for (uint64_t i = 2; i <= k->numeric.value && value != UINT64_MAX; i++) {
+        value = value > UINT64_MAX / i ? UINT64_MAX : value * i;
+    }
+    Quantity count = {value, k->numeric.partial};
+    if ((same(k, &one) || same(k, &zero)) && !count.partial) return with_numeric(a, &one, count);
+    return with_numeric(a, atom(a, format(a, "%s!", operand_text(a, k))), count);
 }
 
 static uint64_t square_root(uint64_t n) {
@@ -1055,7 +1071,13 @@ typedef enum {
     // 座標圧縮。a.compress、Compress(xs)、add_all、build、二分探索、map
     ARRAY_COMPRESS, COMPRESS_FROM, COMPRESS_EXTEND, COMPRESS_BUILD, COMPRESS_SEARCH, COMPRESS_MAP,
     // 連番の配列。iota(n)・iota(l, r) と r.to_array
-    IOTA, RANGE_TO_ARRAY
+    IOTA, RANGE_TO_ARRAY,
+    // 順列。perms(n)・a.perms・その反復子と next_perm / prev_perm
+    PERMS_NEW, PERMS_OF, PERMS_ITER, PERMS_NEXT, NEXT_PERM,
+    // 進数変換。x.digits(b[, len])・x.to_base(b)
+    DIGITS, TO_BASE,
+    // SegTreeBeats。構築、O(log n) の更新と問い合わせ、償却 O(log^2 n) の chmin / chmax
+    BEATS_NEW, BEATS_UPDATE, BEATS_QUERY, BEATS_AMORTIZED
 } Operation;
 
 typedef struct {
@@ -1179,6 +1201,7 @@ static Operation number_operation(const Function* f) {
             {"__str__", TO_STRING}, {"__bool__", UNIT}, {"__hash__", UNIT},
             {"__char_add", STR_CHAR}, {"bools", M_BOOLS}, {"bits", M_BITS},
             {"popcount", M_UNIT}, {"bit", M_UNIT}, {"ctz", M_UNIT},
+            {"digits", DIGITS}, {"to_base", TO_BASE},
             {"__add__", M_UNIT}, {"__sub__", M_UNIT}, {"__mul__", M_UNIT}, {"__div__", M_INV},
             {"__mod__", M_UNIT}, {"__eq__", M_UNIT}, {"__ne__", M_UNIT},
             {"__lt__", M_UNIT}, {"__le__", M_UNIT},
@@ -1243,7 +1266,7 @@ static Operation operation(const Analysis* a, const Node* n) {
     if (!f || !f->from_prelude) return UNMODELED;
     static const Rule plain[] = {
         {"read_int", READ_INT}, {"read_ints", READ_ARRAY}, {"read_ints_dec", READ_ARRAY},
-        {"__count_range", COUNT_RANGE}, {"iota", IOTA},
+        {"__count_range", COUNT_RANGE}, {"iota", IOTA}, {"perms", PERMS_NEW},
         {"print_int", PRINT_INT}, {"__print_int_array", PRINT_ARRAY},
         {"__print_int_array_no_newline", PRINT_ARRAY}, {"print_yn", PRINT_INT},
         {"print_str", PRINT_STRING}, {"__println", PRINT_STRING}, {"__eprintln", PRINT_STRING},
@@ -1263,7 +1286,8 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"sum", LINEAR}, {"min", LINEAR}, {"max", LINEAR},
         {"count", LINEAR}, {"__contains__", LINEAR}, {"sort", SORT}, {"sorted", SORT_COPY},
         {"__sort_range", SORT}, {"sort_with", SORT_CALLBACK}, {"sorted_with", SORT_CALLBACK},
-        {"compress", ARRAY_COMPRESS},
+        {"compress", ARRAY_COMPRESS}, {"perms", PERMS_OF}, {"from_digits", LINEAR},
+        {"next_perm", NEXT_PERM}, {"prev_perm", NEXT_PERM},
     };
     static const Rule tree[] = {
         {"__init__", TREE_NEW}, {"len", LENGTH}, {"all_prod", UNIT},
@@ -1271,6 +1295,15 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"max_right", TREE_LOG}, {"min_left", TREE_LOG},
         // `t[i]` は get、`t[i] = x` は set と同じ（LazySegTree には無い）
         {"__getitem__", UNIT}, {"__setitem__", TREE_LOG},
+    };
+    static const Rule beats[] = {
+        {"__init__", BEATS_NEW}, {"len", LENGTH},
+        {"all_sum", UNIT}, {"all_min", UNIT}, {"all_max", UNIT},
+        {"chmin", BEATS_AMORTIZED}, {"chmax", BEATS_AMORTIZED},
+        {"add", BEATS_UPDATE}, {"assign", BEATS_UPDATE},
+        {"set", BEATS_UPDATE}, {"__setitem__", BEATS_UPDATE},
+        {"sum", BEATS_QUERY}, {"min", BEATS_QUERY}, {"max", BEATS_QUERY},
+        {"get", BEATS_QUERY}, {"__getitem__", BEATS_QUERY},
     };
     static const Rule dsu[] = {
         {"__init__", DSU_NEW}, {"find", DSU_LOG}, {"merge", DSU_LOG},
@@ -1286,6 +1319,13 @@ static Operation operation(const Analysis* a, const Node* n) {
                 ? grid ? READ_ARRAY2 : READ_ARRAY : UNMODELED;
         }
         return RULES(f, plain);
+    }
+    // 順列は要素がスカラーのときだけ数える（複製と比較が O(1)）
+    if (class_named(f->klass, "Permutations") || class_named(f->klass, "PermutationIter")) {
+        if (!fixed_size_elements(f)) return UNMODELED;
+        if (named(f->name, f->len, "__iter__")) return PERMS_ITER;
+        if (named(f->name, f->len, "__next__")) return PERMS_NEXT;
+        return named(f->name, f->len, "__has_next__") ? UNIT : UNMODELED;
     }
     // 組み込みの反復子。内包表記と、配列でない値の for はこの形で回る
     if (named(f->name, f->len, "__iter__")) return ITER_NEW;
@@ -1313,7 +1353,8 @@ static Operation operation(const Analysis* a, const Node* n) {
             {"__le__", STR_COMPARE}, {"starts_with", STR_COMPARE}, {"ends_with", STR_COMPARE},
             {"split", STR_SPLIT}, {"join", STR_JOIN}, {"__slice__", SLICE},
             {"rev", STR_MAP}, {"upper", STR_MAP}, {"lower", STR_MAP}, {"strip", STR_MAP},
-            {"to_int", STR_SCAN}, {"count", STR_COUNT}, {"replace", STR_REPLACE},
+            {"to_int", STR_SCAN}, {"from_base", STR_SCAN}, {"count", STR_COUNT},
+            {"replace", STR_REPLACE},
         };
         return RULES(f, str);
     }
@@ -1354,6 +1395,8 @@ static Operation operation(const Analysis* a, const Node* n) {
         return PRINTABLE_INF_ARRAY;
     }
     if (container_kind(f->klass) == IN_COMPRESS) return container_operation(f, IN_COMPRESS);
+    // 型引数が無いので、下の要素の大きさの判定より前に扱う
+    if (class_has_lang(f->klass, "segtree_beats")) return RULES(f, beats);
     if (!fixed_size_elements(f) && !class_has_lang(f->klass, "dsu")) return UNMODELED;
     if (class_has_lang(f->klass, "array")) return RULES(f, array);
     if (container_kind(f->klass)) return container_operation(f, container_kind(f->klass));
@@ -1895,6 +1938,12 @@ static Quantity array_storage(Analysis* a, const Type* type, Size size) {
 
 static void allocate_array(Analysis* a, const Type* type, Size size) {
     a->array_bytes = quantity(SUM, a->array_bytes, array_storage(a, type, size));
+}
+
+// 要素がスカラーの配列を 1 本確保する分（要素型の Type が手元に無いとき）
+static void allocate_scalars(Analysis* a, const Bound* length) {
+    a->array_bytes = quantity(SUM, a->array_bytes,
+        quantity(PRODUCT, length->numeric, (Quantity){8}));
 }
 
 // 整数配列の要素の絶対値の上限を表す記号
@@ -2811,6 +2860,64 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             result = (Size){.kind = ARRAY, .bound = extent(a, args[0]), .unit = args[0].unit};
             work = scale_numeric(a, require_size(a, n, result.bound, "bools の長さが不明"), COST_ARRAY_RW);
             break;
+        case PERMS_NEW: case PERMS_OF: {
+            // 長さ n の順列は高々 n! 通り。長さが分からなければ回数も決めない
+            const Bound* length = op == PERMS_NEW ? extent(a, first) : size;
+            Size element = {.bound = op == PERMS_NEW ? length : NULL, .nonneg = true};
+            Size row = {.kind = ARRAY, .bound = length,
+                .element = op == PERMS_NEW ? save_size(a, element) : first.element};
+            result.bound = length;
+            result.iterations = length ? factorial(a, length) : NULL;
+            result.element = save_size(a, row);
+            if (op == PERMS_NEW) {
+                work = require_size(a, n, length, "順列の長さが不明");
+            } else {
+                work = require_size(a, n, combine(a, PRODUCT, length, logarithm(a, length)),
+                        "順列にする配列の長さが不明");
+                work = scale_numeric(a, work, COST_SORT_NLOGN);
+            }
+            work = scale_numeric(a, work, op == PERMS_NEW ? COST_ARRAY_RW : 1);
+            if (length) allocate_scalars(a, length);
+            break;
+        }
+        case PERMS_ITER:
+            result.iterations = first.iterations;
+            result.element = first.element;
+            work = scale_numeric(a, require_size(a, n, size, "順列の長さが不明"), COST_ARRAY_RW);
+            result.bound = size;
+            result.origin = n->left_child;
+            if (size) allocate_scalars(a, size);
+            break;
+        case PERMS_NEXT:
+            // 順列 1 つ分の複製と、作業用の配列を次へ進める分
+            if (first.element && first.element->kind == result.kind) {
+                result = *first.element;
+                result.growing = result.aliased = false;
+            }
+            work = scale_numeric(a, require_size(a, n, size, "順列の長さが不明"), 2 * COST_ARRAY_RW);
+            break;
+        case NEXT_PERM:
+            work = scale_numeric(a, require_size(a, n, size, "並べ替える配列の長さが不明"),
+                    COST_ARRAY_RW);
+            break;
+        case DIGITS: case TO_BASE: {
+            // 進数は 2 以上なので、値の大きさが分からなくても桁数は 64 以下
+            const Bound* length = first.bound ? logarithm(a, extent(a, first))
+                : same_as_constant(a, 64);
+            if (op == DIGITS && f->nparams == 3) {
+                length = combine(a, SUM, length,
+                        require_size(a, n, extent(a, args[1]), "digits の長さが不明"));
+            }
+            result = (Size){.kind = op == DIGITS ? ARRAY : STRING, .bound = length};
+            work = scale_numeric(a, length, COST_DIV_MOD);
+            if (op == DIGITS) {
+                result.element = save_size(a, (Size){.bound = args[0].bound, .nonneg = true});
+                if (length) allocate_array(a, n->type, result);
+            } else if (length) {
+                allocate_strs(a, &one, length, 2);
+            }
+            break;
+        }
         case M_BITS:
             result = (Size){.kind = ARRAY, .bound = same_as_constant(a, 64)};
             work = unit_cost(a, 64 * COST_ARRAY_RW);
@@ -2843,6 +2950,24 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
         case TREE_LOG:
             work = tree_query(a, n, f, first);
             break;
+        case BEATS_NEW:
+            work = scale_numeric(a, require_size(a, n, size, "SegTreeBeats の要素数が不明"),
+                    COST_BEATS_BUILD);
+            if (ctor) result.bound = size;
+            break;
+        case BEATS_UPDATE: case BEATS_QUERY:
+            work = scale_numeric(a, require_size(a, n, logarithm(a, size),
+                    "SegTreeBeats の要素数が不明"),
+                    op == BEATS_UPDATE ? COST_BEATS_LOG : COST_BEATS_QUERY);
+            break;
+        case BEATS_AMORTIZED: {
+            const Bound* depth = require_size(a, n, logarithm(a, size), "SegTreeBeats の要素数が不明");
+            const Bound* squared = combine(a, PRODUCT, depth, depth);
+            work = scale_numeric(a, squared, COST_BEATS_LOG2);
+            conditional_cost(a, n, "SegTreeBeats", "償却", size ? squared : NULL,
+                    "構築からの操作列全体で均した値");
+            break;
+        }
         case DSU_NEW:
             work = scale_numeric(a, require_size(a, n, size, "DSU の要素数が不明"), COST_ARRAY_RW);
             if (ctor) result.bound = size;

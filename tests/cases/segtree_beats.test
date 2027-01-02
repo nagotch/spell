@@ -1,0 +1,448 @@
+# Segment Tree Beats の `SegTreeBeats`。ストレステストは素朴な配列実装と突き合わせる
+
+=== segtree-beats-basic
+# 構築、4 つの区間更新、3 つの区間クエリ、1 点操作、範囲の 2 つの書き方
+--- run
+def main():
+    s = SegTreeBeats([1, 5, 3, 7, 2])
+    print(s.len, s.all_sum, s.all_min, s.all_max)
+    s.chmin(0..4, 4)
+    print(s.sum(0, 5), s.min(0..5), s.max(1, 3))
+    s.chmax(0, 5, 3)
+    print(s[0], s[1], s[2], s[3], s[4])
+    s.add(1..=3, 10)
+    s.assign(4, 5, -2)
+    s[0] = 100
+    s[1] += 1
+    print(s.get(0), s.get(1), s.get(2), s.get(3), s.get(4), s.all_sum)
+    s.set(2, 50)
+    s.chmin(0, 5, 40)
+    s.chmax(0..=0, 45)
+    print(s[0], s[1], s[2], s[3], s[4])
+    s.add(0, 2, -1)
+    s.assign(2..=3, 6)
+    print(s.sum(0..5), s.min(0, 5), s.max(0..=4))
+--- out
+5 18 1 7
+14 1 4
+3 4 3 4 3
+100 15 13 14 -2 140
+45 15 40 14 -2
+68 -2 44
+
+=== segtree-beats-empty-and-clamp
+# 空区間、はみ出した区間、長さ 0・1・負
+--- run
+def main():
+    s = SegTreeBeats([4, 8])
+    s.chmin(1, 1, 0)
+    s.chmax(2, 0, 100)
+    s.add(2, 9, 100)
+    s.assign(-9, 0, 100)
+    s.add(0..0, 100)
+    print(s[0], s[1], s.sum(1, 1), s.min(2, 2), s.max(1..1))
+    s.add(-5, 100, 1)
+    print(s.sum(-100, 100), s.min(-1..1), s.max(1..=9))
+    e = SegTreeBeats(0)
+    e.add(0, 5, 1)
+    e.chmin(0..5, 1)
+    e.assign(0, 0, 1)
+    print(e.len, e.all_sum, e.all_min, e.all_max, e.sum(0, 5), e.min(0, 5), e.max(0..5))
+    a: [int] = []
+    f = SegTreeBeats(a)
+    m = SegTreeBeats(-3)
+    print(f.len, f.all_min, f.all_max, m.len, m.all_sum, m.all_min)
+    one = SegTreeBeats(1)
+    one.add(0, 1, 5)
+    one.chmin(0, 1, 2)
+    one.chmax(0, 1, 3)
+    print(one[0], one.all_sum, one.sum(0..=0))
+--- out
+4 8 0 9223372036854775807 -9223372036854775808
+14 5 9
+0 0 9223372036854775807 -9223372036854775808 0 9223372036854775807 -9223372036854775808
+0 9223372036854775807 -9223372036854775808 0 0 9223372036854775807
+3 3 3
+
+=== segtree-beats-int-extremes
+# 要素には int の全範囲を使える（番兵と同じ値でも区別する）
+--- run
+def show(s: SegTreeBeats):
+    print(s[0], s[1], s[2], s.all_min, s.all_max)
+
+def main():
+    s = SegTreeBeats([INT_MIN, 0, INT_MAX])
+    show(s)
+    s.chmin(0, 3, INT_MIN)
+    show(s)
+    s.assign(1, 2, INT_MAX)
+    s.chmax(0, 3, INT_MIN)
+    show(s)
+    s.chmax(0, 2, INT_MAX)
+    show(s)
+    s.chmin(1..3, INT_MIN + 1)
+    show(s)
+    t = SegTreeBeats([5, INT_MIN, 5, INT_MIN])
+    t.chmin(0, 4, INT_MIN)
+    print(t.all_max, t.all_min)
+    u = SegTreeBeats([-5, INT_MAX, -5, INT_MAX])
+    u.chmax(0, 4, INT_MAX)
+    print(u.all_max, u.all_min)
+    # 和が int を超えても、構築や他の操作は止まらない
+    v = SegTreeBeats([INT_MAX; 5])
+    v.chmin(0, 5, 100)
+    print(v.all_sum)
+--- out
+-9223372036854775808 0 9223372036854775807 -9223372036854775808 9223372036854775807
+-9223372036854775808 -9223372036854775808 -9223372036854775808 -9223372036854775808 -9223372036854775808
+-9223372036854775808 9223372036854775807 -9223372036854775808 -9223372036854775808 9223372036854775807
+9223372036854775807 9223372036854775807 -9223372036854775808 -9223372036854775808 9223372036854775807
+9223372036854775807 -9223372036854775807 -9223372036854775808 -9223372036854775808 9223372036854775807
+-9223372036854775808 -9223372036854775808
+9223372036854775807 9223372036854775807
+500
+
+=== segtree-beats-borrow-and-reference
+# 引数と代入は SegTree と同じく参照の共有。get / [] / len / all_* は無印の引数から読める
+--- run
+def peek(s: SegTreeBeats) -> int:
+    return s[0] + s.get(1) + s.len + s.all_sum + s.all_min + s.all_max
+
+def update(rw s: SegTreeBeats, r: Range):
+    s.add(r, 10)
+
+def main():
+    s = SegTreeBeats(4)
+    s.add(0, 4, 1)
+    update(s, 0..2)
+    update(s, (1..3).rev)
+    print(peek(s), s.sum(0..4))
+    t = s
+    t.assign(0, 4, 9)
+    print(s.all_sum)
+--- out
+102 44
+36
+
+=== segtree-beats-stress
+# 素朴な配列実装とのランダムな突き合わせ。小さい値域・広い値域・int の端
+# （加算なし）・2 値・全要素一致の初期値を、いくつもの長さで回す
+--- run
+seed = 1
+
+def rnd(m: int) -> int:
+    rw seed
+    seed = (seed *% 6364136223846793005 +% 1442695040888963407)
+    return ((seed >> 33) & 0x7fffffff) % m
+
+total_ops = 0
+
+def value(mode: int) -> int:
+    if mode == 1:
+        return rnd(2000000001) - 1000000000
+    if mode == 2:
+        k = rnd(8)
+        if k == 0:
+            return INT_MIN
+        if k == 1:
+            return INT_MIN + 1
+        if k == 2:
+            return INT_MAX
+        if k == 3:
+            return INT_MAX - 1
+        return rnd(5) - 2
+    if mode == 3:
+        return -7 if rnd(2) == 0 else 7
+    return rnd(11) - 5
+
+def fail(what: str, step: int, n: int, mode: int, got: int, want: int):
+    print("NG", what, "step", step, "n", n, "mode", mode, "got", got, "want", want)
+    exit(1)
+
+def run(n: int, q: int, mode: int, zeros: bool):
+    rw total_ops
+    a = [0] * n
+    if mode == 4:
+        a = [value(mode)] * n
+    elif not zeros:
+        for i in n:
+            a[i] = value(mode)
+    seg = SegTreeBeats(n) if zeros && mode != 4 else SegTreeBeats(a)
+    for step in q:
+        total_ops += 1
+        l = rnd(n + 1)
+        r = rnd(n + 1)
+        if rnd(6) != 0 and l > r:
+            l, r = r, l
+        if rnd(12) == 0:
+            l = -rnd(3)
+            r = n + rnd(3)
+        lo = max(l, 0)
+        hi = min(r, n)
+        x = value(mode)
+        op = rnd(11)
+        if mode == 2 and op == 2:
+            op = rnd(2)
+        use_range = rnd(2) == 0 and l <= r
+        closed = use_range && rnd(2) == 0 && l < r
+        if op == 0:
+            if closed:
+                seg.chmin(l..=r - 1, x)
+            elif use_range:
+                seg.chmin(l..r, x)
+            else:
+                seg.chmin(l, r, x)
+            for i in lo..hi:
+                a[i] = min(a[i], x)
+        elif op == 1:
+            if closed:
+                seg.chmax(l..=r - 1, x)
+            elif use_range:
+                seg.chmax(l..r, x)
+            else:
+                seg.chmax(l, r, x)
+            for i in lo..hi:
+                a[i] = max(a[i], x)
+        elif op == 2:
+            if closed:
+                seg.add(l..=r - 1, x)
+            elif use_range:
+                seg.add(l..r, x)
+            else:
+                seg.add(l, r, x)
+            for i in lo..hi:
+                a[i] += x
+        elif op == 3:
+            # 代入は全体をならすので頻度を下げる
+            if rnd(3) == 0:
+                if closed:
+                    seg.assign(l..=r - 1, x)
+                elif use_range:
+                    seg.assign(l..r, x)
+                else:
+                    seg.assign(l, r, x)
+                for i in lo..hi:
+                    a[i] = x
+        elif op == 4:
+            i = rnd(n)
+            if rnd(2) == 0:
+                seg.set(i, x)
+            else:
+                seg[i] = x
+            a[i] = x
+        elif op == 5:
+            i = rnd(n)
+            if seg.get(i) != a[i]:
+                fail("get", step, n, mode, seg.get(i), a[i])
+            if seg[i] != a[i]:
+                fail("[]", step, n, mode, seg[i], a[i])
+        elif op == 6 or op == 7:
+            want = 0
+            for i in lo..hi:
+                want = want +% a[i]
+            got = seg.sum(l..r) if use_range else seg.sum(l, r)
+            if got != want:
+                fail("sum", step, n, mode, got, want)
+        elif op == 8:
+            want = INT_MAX
+            for i in lo..hi:
+                want = min(want, a[i])
+            got = seg.min(l..r) if use_range else seg.min(l, r)
+            if got != want:
+                fail("min", step, n, mode, got, want)
+        elif op == 9:
+            want = INT_MIN
+            for i in lo..hi:
+                want = max(want, a[i])
+            got = seg.max(l..r) if use_range else seg.max(l, r)
+            if got != want:
+                fail("max", step, n, mode, got, want)
+        else:
+            want = 0
+            bottom = INT_MAX
+            top = INT_MIN
+            for i in n:
+                want = want +% a[i]
+                bottom = min(bottom, a[i])
+                top = max(top, a[i])
+            if seg.all_sum != want:
+                fail("all_sum", step, n, mode, seg.all_sum, want)
+            if seg.all_min != bottom:
+                fail("all_min", step, n, mode, seg.all_min, bottom)
+            if seg.all_max != top:
+                fail("all_max", step, n, mode, seg.all_max, top)
+            if seg.len != n:
+                fail("len", step, n, mode, seg.len, n)
+    for i in n:
+        if seg[i] != a[i]:
+            fail("final", q, n, mode, seg[i], a[i])
+
+def main():
+    rw seed
+    for round in 2:
+        for n in [1, 2, 3, 4, 5, 7, 8, 9, 16, 17, 31, 33, 64, 100, 257]:
+            for mode in 5:
+                seed = round * 1000003 + n * 31 + mode + 1
+                run(n, 300, mode, rnd(5) == 0)
+    for n in [1000, 4096]:
+        for mode in 5:
+            seed = n * 31 + mode + 7
+            run(n, 3000, mode, false)
+    print("OK", total_ops)
+--- out
+OK 75000
+
+=== segtree-beats-stress-debug
+# 添え字と整数のあふれを検査する debug ビルドで、同じ形の突き合わせを短く回す
+--- run
+seed = 1
+
+def rnd(m: int) -> int:
+    rw seed
+    seed = (seed *% 6364136223846793005 +% 1442695040888963407)
+    return ((seed >> 33) & 0x7fffffff) % m
+
+def main():
+    rw seed
+    ops = 0
+    for n in [1, 2, 3, 5, 8, 13, 31, 64, 100]:
+        for mode in 3:
+            seed = n * 31 + mode + 1
+            a = [0] * n
+            span = 3 if mode == 0 else 1000000000000 if mode == 1 else 40
+            for i in n:
+                a[i] = rnd(2 * span + 1) - span
+            seg = SegTreeBeats(a)
+            for step in 500:
+                ops += 1
+                l = rnd(n + 1)
+                r = rnd(n + 1)
+                if l > r:
+                    l, r = r, l
+                x = rnd(2 * span + 1) - span
+                op = rnd(8)
+                if op == 0:
+                    seg.chmin(l, r, x)
+                    for i in l..r:
+                        a[i] = min(a[i], x)
+                elif op == 1:
+                    seg.chmax(l, r, x)
+                    for i in l..r:
+                        a[i] = max(a[i], x)
+                elif op == 2:
+                    seg.add(l, r, x)
+                    for i in l..r:
+                        a[i] += x
+                elif op == 3:
+                    if rnd(3) == 0:
+                        seg.assign(l, r, x)
+                        for i in l..r:
+                            a[i] = x
+                elif op == 4:
+                    i = rnd(n)
+                    seg[i] += x
+                    a[i] += x
+                else:
+                    total = 0
+                    bottom = INT_MAX
+                    top = INT_MIN
+                    for i in l..r:
+                        total += a[i]
+                        bottom = min(bottom, a[i])
+                        top = max(top, a[i])
+                    if seg.sum(l, r) != total or seg.min(l, r) != bottom or seg.max(l, r) != top:
+                        print("NG", n, mode, step, l, r)
+                        exit(1)
+            for i in n:
+                if seg[i] != a[i]:
+                    print("NG final", n, mode, i)
+                    exit(1)
+    print("OK", ops)
+--- flags
+--debug
+--- out
+OK 13500
+
+=== segtree-beats-get-out-of-range
+# 1 点操作の範囲外は実行時エラー
+--- runtime-error
+def main():
+    s = SegTreeBeats(5)
+    print(s[5])
+--- message
+エラー: SegTreeBeats の添え字が範囲外です
+
+=== segtree-beats-set-negative-index
+--- runtime-error
+def main():
+    s = SegTreeBeats(5)
+    s.set(-1, 0)
+--- message
+エラー: SegTreeBeats の添え字が範囲外です
+
+=== segtree-beats-unmarked-query
+# sum / min / max は遅延を押し下げるので、LazySegTree.prod と同じく引数には rw が要る
+--- error
+def f(s: SegTreeBeats) -> int:
+    return s.sum(0, 1)
+
+def main():
+    print(f(SegTreeBeats(1)))
+--- message
+引数`s`の要素は書き換えられません
+
+=== segtree-beats-complexity
+# 構築 O(n)、chmin / chmax は償却 O(log^2 n)、ほかは O(log n)
+--- script
+cat > a.sp <<'SP'
+>> n q a[n] where(1 <= n <= 200000 && 1 <= q <= 200000)
+s = SegTreeBeats(a)
+for i in q:
+    >> t l r x
+    if t == 0:
+        s.chmin(l..r, x)
+    elif t == 1:
+        s.chmax(l, r, x)
+    else:
+        s.add(l, r, x)
+    print(s.sum(l, r), s.all_max)
+SP
+"$SPELL_BIN" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n + q * log(n)^2) プログラム全体の最悪時間計算量' actual
+if grep -F '未推定:' actual; then exit 1; fi
+cat > b.sp <<'SP'
+>> n q where(1 <= n <= 200000 && 1 <= q <= 200000)
+s = SegTreeBeats(n)
+for i in q:
+    >> t l r x
+    if t == 0:
+        s.assign(l..=r, x)
+    elif t == 1:
+        s.set(l, x)
+        s[r] += 1
+    else:
+        print(s.sum(l..r), s.min(l, r), s.max(l, r), s.get(l), s[r])
+    print(s.len, s.all_sum, s.all_min, s.all_max)
+SP
+"$SPELL_BIN" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n + q * log(n)) プログラム全体の最悪時間計算量' actual
+if grep -F '未推定:' actual; then exit 1; fi
+
+=== segtree-beats-unchecked
+# 提出モードでは、内部の再帰に添え字の範囲検査を残さない（LLVM）
+--- script
+cat > a.sp <<'SP'
+s = SegTreeBeats(in)
+s.chmin(0, in, in)
+s.chmax(0, in, in)
+s.add(0, in, in)
+s.assign(0, in, in)
+SP
+"$SPELL_BIN" -S a.sp
+awk '
+    /^define .*\(ptr %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6\)/ { body = 1; found++ }
+    body && /icmp ult/ { checked++ }
+    /^}/ { body = 0 }
+    END { exit !(found >= 4 && !checked) }
+' a.ll
+

@@ -327,6 +327,47 @@ class str {
         return n if negative else -n;
     }
 
+    # to_int と違い、全体が数でなければ実行時エラー。負の側で積み上げるので
+    # INT_MIN も読める。int に収まらない値は、submit モードでも巻き戻さずに止める
+    #[doc("b 進法（2 以上 36 以下）の文字列を整数にする。英字は大文字でも小文字でもよく、先頭の - と + を 1 つ受け付ける。空文字列、進数外の文字、int に収まらない値、範囲外の b は実行時エラー。")]
+    def from_base(ro self, b: int) -> int {
+        if b < 2 || b > 36 { __radix_error("エラー: from_base の進数は 2 以上 36 以下でなければなりません\n"); }
+        nlen = self._chars.len;
+        i = 0;
+        negative = false;
+        if nlen > 0 {
+            c = self._chars[0];
+            if c == 45 {
+                negative = true;
+                i = 1;
+            } elif c == 43 {
+                i = 1;
+            }
+        }
+        if i == nlen { __radix_error("エラー: from_base の文字列に数字がありません\n"); }
+        # n は 0 以下。最小値と進数の商より下がると、次の桁で必ず溢れる
+        low = -9223372036854775807 - 1;
+        edge = low / b + (1 if low % b != 0 else 0);
+        n = 0;
+        while i < nlen {
+            c = self._chars[i];
+            d = 36;
+            if 48 <= c <= 57 {
+                d = c - 48;
+            } elif 97 <= c <= 122 {
+                d = c - 87;
+            } elif 65 <= c <= 90 {
+                d = c - 55;
+            }
+            if d >= b { __radix_error("エラー: from_base の文字列に進数外の文字があります\n"); }
+            if n < edge || n * b < low + d { __radix_error("エラー: from_base の値が int の範囲を超えています\n"); }
+            n = n * b - d;
+            i += 1;
+        }
+        if !negative && n == low { __radix_error("エラー: from_base の値が int の範囲を超えています\n"); }
+        return n if negative else -n;
+    }
+
     # old の重ならない出現を、左から全部 new に置き換えた新しい
     # 文字列。old が空文字列の場合は Python と同じく、各文字の間と
     # 両端に new を挟む
@@ -611,6 +652,73 @@ class int {
     def __iter__(self) -> RangeIter {
         return RangeIter(0, self, 1, 0);
     }
+
+    # ---- 進数変換 ----
+
+    #[doc("非負の整数を b 進法の桁の配列（上位の桁が先頭）にする。0 は [0]。b が 2 未満、または負の整数なら実行時エラー。")]
+    def digits(ro self, b: int) -> [int] {
+        return self.digits(b, 1);
+    }
+
+    # 桁数は掛け算だけで数える。p <= lim の間は p * b <= self なので溢れない
+    #[doc("digits(b) の結果を、長さが len になるまで先頭を 0 で埋める。桁数が len より多いときは切り捨てずに全桁を返す。")]
+    #[unchecked]
+    def digits(ro self, b: int, len: int) -> [int] {
+        if b < 2 { __radix_error("エラー: digits の進数は 2 以上でなければなりません\n"); }
+        if self < 0 { __radix_error("エラー: digits は負の整数には使えません\n"); }
+        lim = self / b;
+        p = 1;
+        n = 1;
+        while p <= lim {
+            p *= b;
+            n += 1;
+        }
+        if n < len { n = len; }
+        r: [int] = [0; n];
+        v = self;
+        i = n - 1;
+        while v > 0 {
+            r[i] = v % b;
+            v /= b;
+            i -= 1;
+        }
+        return r;
+    }
+
+    # 負の数は符号を反転せずに下の桁から取り出すので、INT_MIN も扱える
+    #[doc("b 進法（2 以上 36 以下、10 以上の桁は小文字の a-z）の文字列にする。負の数は先頭に - が付く。範囲外の b は実行時エラー。")]
+    def to_base(ro self, b: int) -> str {
+        if b < 2 || b > 36 { __radix_error("エラー: to_base の進数は 2 以上 36 以下でなければなりません\n"); }
+        if self == 0 { return "0"; }
+        n = self;
+        neg = 1 if n < 0 else 0;
+        digits: [char] = [0; 64];
+        i = 0;
+        while n != 0 {
+            d = n % b;
+            q = n / b;
+            if n < 0 && d != 0 {
+                d = b - d;
+                q += 1;
+            }
+            digits[i] = 48 + d if d < 10 else 87 + d;
+            n = q;
+            i += 1;
+        }
+        r: [char] = [0; i + neg];
+        j = 0;
+        if neg == 1 {
+            r[0] = 45;
+            j = 1;
+        }
+        while i > 0 {
+            i -= 1;
+            r[j] = digits[i];
+            j += 1;
+        }
+        return str(r);
+    }
+
     def __str__(ro self) -> str {
         if self == 0 {
             return "0";
@@ -1058,6 +1166,15 @@ class array<T> {
         return r;
     }
 
+    # 桁の範囲は調べず、ホーナー法で評価する（[int] 向け）
+    #[doc("上位の桁が先頭の [int] を b 進法の整数にする。空配列は 0。各要素の範囲は調べない。b が 2 未満なら実行時エラー。")]
+    def from_digits(ro self, b: int) -> int {
+        if b < 2 { __radix_error("エラー: from_digits の進数は 2 以上でなければなりません\n"); }
+        r = 0;
+        for d in self { r = r * b + d; }
+        return r;
+    }
+
     # v と等しい要素の個数。等しさは要素型の `==`（`__eq__` があれば
     # それ、無ければ同一性）で判定する
     #[doc("v と等しい要素の個数を返す。")]
@@ -1092,6 +1209,61 @@ class array<T> {
             i += 1;
         }
         return r;
+    }
+
+    # 辞書順で次の順列へ、その場で書き換える。末尾の降順の区間の直前 i を探し、
+    # i と「区間内で i を超える最後の要素」を交換してから区間を反転する。
+    # 区間が全体なら反転だけで最初の順列に戻る。j の下限を i + 1 で止めるのは、
+    # __lt__ の結果が呼び出しごとに変わっても範囲外を読まないため
+    #[doc("辞書順で次の順列にその場で書き換えて true を返す。最後の順列（降順）なら昇順に戻して false を返す。重複する要素があっても、異なる順列を 1 回ずつ辿る。")]
+    #[unchecked]
+    def next_perm(self) -> bool {
+        n = self.len;
+        if n < 2 { return false; }
+        i = n - 2;
+        while i >= 0 && !(self[i] < self[i + 1]) { i -= 1; }
+        if i >= 0 {
+            j = n - 1;
+            while j > i + 1 && !(self[i] < self[j]) { j -= 1; }
+            self[i]<->self[j];
+        }
+        l = i + 1;
+        r = n - 1;
+        while l < r {
+            self[l]<->self[r];
+            l += 1;
+            r -= 1;
+        }
+        return i >= 0;
+    }
+
+    # next_perm の大小を逆にしたもの
+    #[doc("辞書順で前の順列にその場で書き換えて true を返す。最初の順列（昇順）なら降順に戻して false を返す。重複する要素があっても、異なる順列を 1 回ずつ辿る。")]
+    #[unchecked]
+    def prev_perm(self) -> bool {
+        n = self.len;
+        if n < 2 { return false; }
+        i = n - 2;
+        while i >= 0 && !(self[i + 1] < self[i]) { i -= 1; }
+        if i >= 0 {
+            j = n - 1;
+            while j > i + 1 && !(self[j] < self[i]) { j -= 1; }
+            self[i]<->self[j];
+        }
+        l = i + 1;
+        r = n - 1;
+        while l < r {
+            self[l]<->self[r];
+            l += 1;
+            r -= 1;
+        }
+        return i >= 0;
+    }
+
+    #[property]
+    #[doc("要素を昇順に並べた状態から、異なる順列を辞書順にすべて辿る反復対象を返す。元の配列は変えない。空配列は空の順列を 1 回だけ返す。")]
+    def perms(ro self) -> Permutations<T> {
+        return Permutations(self.sorted, true);
     }
 
     # 比較関数 cmp で安定ソートした新しい配列を返す（元の配列は変更しない）。
@@ -1731,7 +1903,43 @@ class ArrayIter<T> {
         self.arr[self.i - 1] = v;
     }
 }
+# 順列の全列挙（`perms(n)` / `a.perms`）の反復対象。開始の並びを持つ値で、
+# for のたびに反復子を作るので、何度でも最初から辿れる
+value class Permutations<T> {
+    private first: [T];
+    private nonempty: bool;
 
+    def __init__(self, ro first: [T], nonempty: bool) {
+        self.first = first;
+        self.nonempty = nonempty;
+    }
+
+    def __iter__(ro self) -> PermutationIter<T> {
+        return PermutationIter(self.first, self.nonempty);
+    }
+}
+
+# 作業用の配列を 1 本だけ持ち、next_perm で進める。渡す順列はその複製なので、
+# ループの中で書き換えたり保存したりしても次の周回に影響しない
+class PermutationIter<T> {
+    private cur: [T];
+    private more: bool;
+
+    def __init__(self, ro first: [T], more: bool) {
+        self.cur = first;
+        self.more = more;
+    }
+
+    def __has_next__(self) -> bool {
+        return self.more;
+    }
+
+    def __next__(self) -> [T] {
+        v: [T] = self.cur;
+        self.more = self.cur.next_perm();
+        return v;
+    }
+}
 
 #[doc("0 を返す初期値ファクトリ。")]
 def zero_int() -> int { return 0; }
@@ -1802,6 +2010,13 @@ def __range_step_error() -> int {
     return 0;
 }
 
+# 進数変換の実行時エラー。他の実行時エラーと同じく、stderr に出して終了する
+def __radix_error(msg: str) -> int {
+    __spell_stderr_chars(msg._chars);
+    exit(1);
+    return 0;
+}
+
 # inf 型の値の文字列化。コンパイラが表示の変換地点
 # （print / f-string / `__str__`）から呼ぶ。有限値は内部表現
 # の数値として int に直してから、int の __str__ に任せる
@@ -1845,5 +2060,10 @@ def iota(l: int, r: int) -> [int] {
     a: [int] = [0; n];
     for i in n { a[i] = l + i; }
     return a;
+}
+
+#[doc("0 から n - 1 までの順列を辞書順にすべて辿る反復対象を返す。n が 0 なら空の順列を 1 回返し、n が負なら何も返さない。")]
+def perms(n: int) -> Permutations<int> {
+    return Permutations(iota(n), n >= 0);
 }
 
