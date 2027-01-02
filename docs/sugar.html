@@ -77,9 +77,14 @@
 <p>
   同じ行に式を続けると、空白区切りで複数の値を出します。区切りは式の読み取りで決まるので、<code>&lt;&lt; a + b</code> は1つの式のままです。各値の文字列化は f-string の埋め込みと同じです。
 </p>
-<p>
-  値の後ろには <code>sep=式</code> / <code>end=式</code> のオプションを書けます（<code>print</code> の名前つき引数と同じ）。<code>sep</code> は値と値の間に入れる文字列、<code>end</code> は最後に付ける文字列で、どちらも文字列の式です。順不同・どちらか一方だけでも書けます。
-</p>
+<details class="detail-box">
+<summary>細則: <code>sep</code> / <code>end</code> の指定</summary>
+<ul>
+  <li>値の後ろには <code>sep=式</code> / <code>end=式</code> のオプションを書けます（<code>print</code> の名前つき引数と同じ）。</li>
+  <li><code>sep</code> は値と値の間に入れる文字列、<code>end</code> は最後に付ける文字列で、どちらも文字列の式です。</li>
+  <li>順不同・どちらか一方だけでも書けます。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -120,12 +125,15 @@ No</pre>
   <tr><td><code>Y</code></td><td><code>&lt;&lt; "Yes"</code></td></tr>
   <tr><td><code>N</code></td><td><code>&lt;&lt; "No"</code></td></tr>
 </table>
-<p>
-  文が <code>Y</code> だけ、または <code>N</code> だけでできている場合（直後が <code>;</code>・改行・<code>}</code>・ファイル末尾）、
-  それぞれ <code>Yes</code> / <code>No</code> を1行出す糖衣です。<code>if</code> の枝など、文が書ける場所ならどこでも使えます。
-  それ以外の位置（<code>Y = 5</code>、<code>&lt;&lt; Y</code>、<code>Y[0]</code>、<code>Y + 1</code> など）では従来どおり変数として扱われます。
-  注意点として、変数 <code>Y</code> / <code>N</code> を単独の文として書く形だけは、この糖衣が変数より優先されます。
-</p>
+<p>文が <code>Y</code> だけ、または <code>N</code> だけのとき、<code>Yes</code> / <code>No</code> を1行出します。</p>
+<p class="warn">変数 <code>Y</code> / <code>N</code> を単独の文として書く形だけは、この糖衣が変数より優先されます。</p>
+<details class="detail-box">
+<summary>細則: どこで糖衣になるか</summary>
+<ul>
+  <li>直後が <code>;</code>・改行・<code>}</code>・ファイル末尾の場合が対象です。<code>if</code> の枝など、文が書ける場所ならどこでも使えます。</li>
+  <li>それ以外の位置（<code>Y = 5</code>、<code>&lt;&lt; Y</code>、<code>Y[0]</code>、<code>Y + 1</code> など）では従来どおり変数として扱われます。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -178,10 +186,27 @@ l = [0; n]
 r = [0; n]
 i@n: &gt;&gt; l[i] r[i] :: 0 &lt;= l[i] &lt; r[i] &lt;= 1e9</pre>
 </figure>
-<p>整数の名前とリテラル、組込み配列の <code>.len</code>、整数配列の要素 <code>a[i]</code> を <code>&lt;</code>、<code>&lt;=</code>、<code>&gt;</code>、<code>&gt;=</code>、<code>==</code>、<code>!=</code> で比較できます。連鎖比較は隣り合う項の比較をすべて満たすことを表し、条件は <code>&amp;&amp;</code> または <code>and</code> でつなげます。<code>all(条件 for v in a)</code> は整数配列 <code>a</code> の全要素に条件を課します。空配列では真です。呼び出し、更新式、任意のメソッドは条件に書けません。</p>
-<p>制約の添字には整数の名前かリテラルを使います。負の添字は通常の配列参照と同じく末尾から数えます。デバッグ時に制約の評価で添字が配列の範囲を外れると、通常の範囲外エラーで停止します。要素の値域は後続の証明に使われ、配列や添字の書き換えでその参照先や値が変わりうるときに失効します。</p>
-<p><code>spell main.sp</code> と <code>--debug</code> では、条件を破ると行番号・条件・比較した実値を標準エラーに出して停止します。<code>all</code> では、最初に違反した要素の 0 始まりの添字も出します。提出モードでは入力制約の実行時検査を生成せず、以降の添字範囲の証明に使います。提出時に制約を破った場合の動作は未定義です。書き換えや借用などで条件が維持されると示せなくなった場合は、必要な添字検査を残します。</p>
-<p><code>&gt;&gt; a where</code> は従来どおり <code>a</code> と <code>where</code> への入力です。制約の <code>where</code> は入力対象に続けて、括弧付きで書きます。</p>
+<p class="danger">提出モードでは入力制約の実行時検査を生成せず、以降の添字範囲の証明に使います。提出時に制約を破った場合の動作は未定義です。</p>
+<details class="detail-box">
+<summary>細則: 書ける条件</summary>
+<ul>
+  <li>整数の名前とリテラル、組込み配列の <code>.len</code>、整数配列の要素 <code>a[i]</code> を <code>&lt;</code>、<code>&lt;=</code>、<code>&gt;</code>、<code>&gt;=</code>、<code>==</code>、<code>!=</code> で比較できます。</li>
+  <li>連鎖比較は隣り合う項の比較をすべて満たすことを表し、条件は <code>&amp;&amp;</code> または <code>and</code> でつなげます。</li>
+  <li><code>all(条件 for v in a)</code> は整数配列 <code>a</code> の全要素に条件を課します。空配列では真です。</li>
+  <li>呼び出し、更新式、任意のメソッドは条件に書けません。</li>
+  <li>制約の添字には整数の名前かリテラルを使います。負の添字は通常の配列参照と同じく末尾から数えます。</li>
+  <li><code>&gt;&gt; a where</code> は従来どおり <code>a</code> と <code>where</code> への入力です。制約の <code>where</code> は入力対象に続けて、括弧付きで書きます。</li>
+</ul>
+</details>
+<details class="detail-box">
+<summary>細則: 検査と証明への利用</summary>
+<ul>
+  <li><code>spell main.sp</code> と <code>--debug</code> では、条件を破ると行番号・条件・比較した実値を標準エラーに出して停止します。<code>all</code> では、最初に違反した要素の 0 始まりの添字も出します。</li>
+  <li>デバッグ時に制約の評価で添字が配列の範囲を外れると、通常の範囲外エラーで停止します。</li>
+  <li>要素の値域は後続の証明に使われ、配列や添字の書き換えでその参照先や値が変わりうるときに失効します。</li>
+  <li>書き換えや借用などで条件が維持されると示せなくなった場合は、必要な添字検査を残します。</li>
+</ul>
+</details>
 
 <h3 id="sugar-input-str"><code>&gt;&gt;&gt; 対象, 対象, ...</code></h3>
 <table>
@@ -199,12 +224,16 @@ i@n: &gt;&gt; l[i] r[i] :: 0 &lt;= l[i] &lt; r[i] &lt;= 1e9</pre>
   <tr><td><code>&gt;&gt;&gt; s[n]</code></td><td><code>s = [""] * n</code> のあと <code>i@n { &gt;&gt;&gt; s[i]; }</code></td></tr>
   <tr><td><code>&gt;&gt; a[n][m]</code></td><td><code>a = [[0]; n]</code> のあと <code>i@n { a[i] = [0] * m; j@m { &gt;&gt; a[i][j]; } }</code>（二次元。角括弧を重ねれば n 次元になる）</td></tr>
 </table>
-<p>
-  基底名が未束縛のときだけ個数形になります。束縛済みの配列への <code>&gt;&gt; a[2]</code> は従来どおり添字形（1要素へ1つ読む）です。
-  個数形では角括弧の並びが全て個数になり、入れ子配列を作って全要素を行順に読みます（直方体のみ）。
-  小配列は枠ごとに新しい配列になるので、行同士が同じ配列を共有することはありません。
-  いずれかの個数が 0 なら、その方向は空になります。角括弧の継続は同じ行の中だけです。
-</p>
+<p>基底名が未束縛のときだけ個数形になります。束縛済みの配列への <code>&gt;&gt; a[2]</code> は従来どおり添字形（1要素へ1つ読む）です。</p>
+<details class="detail-box">
+<summary>細則: 多次元・0 個・行の継続</summary>
+<ul>
+  <li>個数形では角括弧の並びが全て個数になり、入れ子配列を作って全要素を行順に読みます（直方体のみ）。</li>
+  <li>小配列は枠ごとに新しい配列になるので、行同士が同じ配列を共有することはありません。</li>
+  <li>いずれかの個数が 0 なら、その方向は空になります。</li>
+  <li>角括弧の継続は同じ行の中だけです。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -360,9 +389,16 @@ print(n)</pre>
 </figure>
 
 <h3 id="sugar-testcase"><code>@@</code>（複数テストケースのセクション）</h3>
-<p>
-  英字形は <code>TESTCASE</code> です。ファイルの先頭（実行文より前。<code>import</code>・<code>def</code>・<code>class</code> は前に置けます）に1回だけ置くマーカーで、それ以降のトップレベル文が「ケース本体」になります。マーカーの位置で入力からケース数 T を読み、本体を T 回実行します。<code>@@</code> を消したプログラムを T 回、起動し直したように実行するのと同じで、本体で代入した変数は通常のグローバルです（<code>def</code> から読め、<code>rw</code> で書き換えられます）。ケースの終わりにグローバルは解放されてゼロ値に戻り、<code>#[memo]</code> のキャッシュも捨てられるため、前のケースの値は見えません。本体を1段インデントせずに書けるのが利点です。実行文より後ろに置く形と <code>def main</code> との併用はコンパイルエラーです。詳しくは<a href="reference.html#search-複数テストケースのセクション-testcase">言語リファレンス</a>を参照してください。
-</p>
+<p>ファイルの先頭（実行文より前）に1回置くと、そこで入力からケース数 T を読み、以降のトップレベル文（ケース本体）を T 回実行します。本体を1段インデントせずに書けます。英字形は <code>TESTCASE</code> です。詳しくは<a href="reference.html#search-複数テストケースのセクション-testcase">言語リファレンス</a>を参照してください。</p>
+<details class="detail-box">
+<summary>細則: 置ける場所・変数とキャッシュの扱い</summary>
+<ul>
+  <li><code>import</code>・<code>def</code>・<code>class</code> はマーカーの前に置けます。</li>
+  <li><code>@@</code> を消したプログラムを T 回、起動し直したように実行するのと同じで、本体で代入した変数は通常のグローバルです（<code>def</code> から読め、<code>rw</code> で書き換えられます）。</li>
+  <li>ケースの終わりにグローバルは解放されてゼロ値に戻り、<code>#[memo]</code> のキャッシュも捨てられるため、前のケースの値は見えません。</li>
+  <li>実行文より後ろに置く形と <code>def main</code> との併用はコンパイルエラーです。</li>
+</ul>
+</details>
 <table>
   <tr><th>記号形</th><th>英字形</th></tr>
   <tr><td><code>@@</code></td><td><code>TESTCASE</code></td></tr>
@@ -396,10 +432,6 @@ print(n)</pre>
   <tr><td><code>!!;</code></td><td><code>exit()</code>（プログラムを終了する）</td></tr>
   <tr><td><code>!2;</code></td><td><code>break 2</code>（2段外のループまで抜ける）</td></tr>
   <tr><td><code>^2;</code></td><td><code>continue 2</code>（2段外のループの次周へ進む）</td></tr></table>
-<p>
-  <code>!!</code> が exit になるのは、直後が文の終わり（<code>;</code>・改行・<code>}</code>）の場合だけです。
-  <code>!!式</code> の形は従来どおり not の二重適用として解釈されます。
-</p>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -417,11 +449,7 @@ print(s)</pre>
 <pre>16</pre>
 </figure>
 
-<p>
-  <code>break</code> / <code>continue</code> には深さを付けられます（正規形 <code>break N</code> / <code>continue N</code>、糖衣 <code>!N</code> / <code>^N</code>）。
-  深さはループの段数だけを数え、一番内側が 1 です。無指定は深さ 1 と同じです。
-  糖衣の数字は記号に隣接している場合だけ読みます（<code>! 2</code> は従来どおり単項 <code>!</code> の式文です）。
-</p>
+<p>深さはループの段数で、一番内側が 1 です（正規形 <code>break N</code> / <code>continue N</code>）。</p>
 
 <figure class="code">
   <figcaption>例（多段 break）</figcaption>
@@ -440,6 +468,14 @@ print(s)</pre>
   <figcaption>出力</figcaption>
 <pre>2</pre>
 </figure>
+<details class="detail-box">
+<summary>細則: <code>!!</code> と深さの書き方</summary>
+<ul>
+  <li><code>!!</code> が exit になるのは、直後が文の終わり（<code>;</code>・改行・<code>}</code>）の場合だけです。<code>!!式</code> の形は従来どおり not の二重適用として解釈されます。</li>
+  <li><code>break</code> / <code>continue</code> には深さを付けられます（糖衣 <code>!N</code> / <code>^N</code>）。深さはループの段数だけを数え、無指定は深さ 1 と同じです。</li>
+  <li>糖衣の数字は記号に隣接している場合だけ読みます（<code>! 2</code> は従来どおり単項 <code>!</code> の式文です）。</li>
+</ul>
+</details>
 
 <h3 id="search-for-else">for...else</h3>
 <table>
@@ -504,13 +540,16 @@ for i in 3 {
   <tr><td><code>for i in mask.bits:</code></td><td><code>m = mask; while m != 0 { i = ctz(m); m &amp;= m -% 1; 本体 }</code>（立っている bit の位置を昇順に。配列は作らない）</td></tr>
   <tr><td><code>for sub in mask.submasks:</code></td><td>昇順に <code>0</code> から <code>mask</code> 自身まで（<code>s = (s -% mask) &amp; mask</code> で次へ。配列は作らない）</td></tr>
 </table>
-<p>
-  <code>for</code> の反復対象の位置（ループ頭）に <code>整数.bits</code> / <code>整数.submasks</code> と書いたときだけ、確保なしのループに展開します
-  （<code>.enum</code> や範囲と同じ扱い）。ほかの場所で使うと、同じ並びの <code>[int]</code> を返す通常のプロパティです。
-  受け手が整数でなければ（利用者のクラスの <code>bits</code> フィールドなど）、そのメンバを反復します。
-  ループ変数への代入はできません。<code>0b1011</code> / <code>0xff</code> の 2 進・16 進リテラルと <code>popcount</code> / <code>ctz</code> / <code>bit(i)</code> は
-  <a href="lib/int.html">int のリファレンス</a>にあります。
-</p>
+<p><code>for</code> の頭に書くと配列を作らずに回り、ほかの場所では同じ並びの <code>[int]</code> を返します。ループ変数への代入はできません。<code>0b1011</code> / <code>0xff</code> の 2 進・16 進リテラルと <code>popcount</code> / <code>ctz</code> / <code>bit(i)</code> は
+  <a href="lib/int.html">int のリファレンス</a>にあります。</p>
+<details class="detail-box">
+<summary>細則: 展開される条件</summary>
+<ul>
+  <li><code>for</code> の反復対象の位置（ループ頭）に <code>整数.bits</code> / <code>整数.submasks</code> と書いたときだけ、確保なしのループに展開します（<code>.enum</code> や範囲と同じ扱い）。</li>
+  <li>ほかの場所で使うと、同じ並びの <code>[int]</code> を返す通常のプロパティです。</li>
+  <li>受け手が整数でなければ（利用者のクラスの <code>bits</code> フィールドなど）、そのメンバを反復します。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -593,11 +632,14 @@ print(a, b)</pre>
   <tr><td><code>min(_1, _2)</code></td><td><code>(x, y) =&gt; min(x, y)</code></td></tr>
   <tr><td><code>abs(_)</code> / <code>(_ + 1) * 2</code> / <code>b[_]</code> / <code>(_, _ + 1)</code> / <code>f"{_}"</code></td><td><code>x =&gt; abs(x)</code> 等（関数型を期待する位置）</td></tr>
 </table>
-<p>
-  <code>_</code> は <code>_1</code> の別名です。関数型が期待される位置では、関数呼び出し・括弧・添字・タプル/配列リテラル・f-string の内側にあるプレースホルダも含めて式全体がラムダになります。引数の型は期待型や型注釈、数値文脈の <code>int</code> 既定から決まります。
-  入れ子にしたい場合は外側を <code>=&gt;</code> で書きます（<code>xss.map(xs =&gt; xs.map(_ + 1))</code>）。
-  詳細は<a href="reference.html#s06">関数値とラムダ</a>を参照してください。
-</p>
+<p><code>_</code> は <code>_1</code> の別名です。関数型が期待される位置では、式全体がラムダになります。入れ子にしたい場合は外側を <code>=&gt;</code> で書きます（<code>xss.map(xs =&gt; xs.map(_ + 1))</code>）。詳細は<a href="reference.html#s06">関数値とラムダ</a>を参照してください。</p>
+<details class="detail-box">
+<summary>細則: ラムダになる範囲と引数の型</summary>
+<ul>
+  <li>関数呼び出し・括弧・添字・タプル/配列リテラル・f-string の内側にあるプレースホルダも含めて、式全体がラムダになります。</li>
+  <li>引数の型は期待型や型注釈、数値文脈の <code>int</code> 既定から決まります。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -623,17 +665,16 @@ print(g(1, 2))</pre>
   <tr><td><code>q -&gt; x</code></td><td><code>x = q.__pop_back__()</code></td></tr>
   <tr><td><code>&lt;- 式</code>（文の先頭）</td><td><code>return 式</code></td></tr>
 </table>
-<p>
-  解決はこの順（push → pop）で、該当するものが無い場合はエラーになります（<code>int</code> 同士の <code>a &lt;- b</code> / <code>a -&gt; b</code> もコンパイルエラーです）。連鎖（<code>a &lt;- b &lt;- c</code>）はできません。
-  左辺が配列のときだけは別で、<code>&lt;-</code> は <code>append</code> として解決されます（辞書の要素
-  <code>d[k] &lt;- v</code> も同じです）。配列からの取り出し（<code>x &lt;- a</code>）はありません。
-</p>
-<p>
-  文の先頭に置いた <code>&lt;- 式</code> は <code>return 式</code> の糖衣です（「値を呼び出し側へ送り返す」）。
-  矢印形は必ず左辺を持つ式なので、文頭に来る形はもともと無く、意味の衝突はありません。
-  値なしは <code>&lt;-;</code> または行末の <code>&lt;-</code> で、値なしの <code>return</code> と同じです。
-  1行形の suite（<code>?条件: &lt;- 式</code>）でも使えます。
-</p>
+<p>配列への <code>&lt;-</code> は <code>append</code> です。<code>int</code> 同士の <code>a &lt;- b</code> / <code>a -&gt; b</code> はコンパイルエラーです。</p>
+<details class="detail-box">
+<summary>細則: 解決の順序・文頭の <code>&lt;-</code></summary>
+<ul>
+  <li>解決はこの順（push → pop）で、該当するものが無い場合はエラーになります。連鎖（<code>a &lt;- b &lt;- c</code>）はできません。</li>
+  <li>左辺が配列のときだけは別で、<code>&lt;-</code> は <code>append</code> として解決されます（辞書の要素 <code>d[k] &lt;- v</code> も同じです）。配列からの取り出し（<code>x &lt;- a</code>）はありません。</li>
+  <li>文の先頭に置いた <code>&lt;- 式</code> は <code>return 式</code> の糖衣です（「値を呼び出し側へ送り返す」）。矢印形は必ず左辺を持つ式なので、文頭に来る形はもともと無く、意味の衝突はありません。</li>
+  <li>値なしは <code>&lt;-;</code> または行末の <code>&lt;-</code> で、値なしの <code>return</code> と同じです。1行形の suite（<code>?条件: &lt;- 式</code>）でも使えます。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例 — 文頭の矢印</figcaption>
@@ -745,11 +786,15 @@ for i in (1..4).rev { print(i) }</pre>
   <tr><td><code>{式, 式}</code></td><td><code>Pos2(式, 式)</code></td></tr>
   <tr><td><code>{式, 式, 式}</code></td><td><code>Pos3(式, 式, 式)</code></td></tr>
 </table>
-<p>
-  式の位置の波括弧リストは、座標クラス <code>Pos2</code> / <code>Pos3</code> の構築として読まれます。要素は <code>int</code> の式です。
-  要素が1つだけ、または4つ以上あるとエラーになります。<code>(1, 2)</code> はタプルであり、座標ではありません。
-  配列リテラルの要素位置でも使えるため、方向ベクトルの表をそのまま書けます。最初の要素の後にコロンが続く <code>{キー: 値}</code> は <code>Dict</code> リテラルです。
-</p>
+<p><code>(1, 2)</code> はタプルであり、座標ではありません。最初の要素の後にコロンが続く <code>{キー: 値}</code> は <code>Dict</code> リテラルです。</p>
+<details class="detail-box">
+<summary>細則: 書ける要素と場所</summary>
+<ul>
+  <li>式の位置の波括弧リストは、座標クラス <code>Pos2</code> / <code>Pos3</code> の構築として読まれます。要素は <code>int</code> の式です。</li>
+  <li>要素が1つだけ、または4つ以上あるとエラーになります。</li>
+  <li>配列リテラルの要素位置でも使えるため、方向ベクトルの表をそのまま書けます。</li>
+</ul>
+</details>
 
 <h3 id="sugar-pos-index">座標添え字 <code>a[p]</code></h3>
 <table>
@@ -786,12 +831,15 @@ print(a[{1, 0}], a[0][1])</pre>
   <tr><td><code>a?[i][j]...</code>（単独）</td><td>全段とも範囲内なら <code>true</code></td></tr>
   <tr><td><code>a?[i][j]... == 式</code> などの比較</td><td>どこかの段で範囲外なら比較全体が <code>false</code>、全段範囲内なら要素の通常の比較</td></tr>
 </table>
-<p>
-  対象の直後に <code>?</code> を1回だけ置き、後ろは通常の添え字の連鎖を続ける形です（段ごとに <code>?</code> は繰り返しません）。
-  対象にできるのは配列と <code>str</code> だけで、対象と各添え字はちょうど1回だけ評価され、範囲チェックは浅い段から順に短絡します。
-  座標添字と組み合わせることもでき、要素が <code>str</code> の配列では末尾の文字列も1段と数えるため、グリッドの隣接マスを盤外チェックなしに調べられます。
-  代入先と連鎖比較の中では使えません（コンパイルエラー）。
-</p>
+<p>対象の直後に <code>?</code> を1回だけ置き、後ろは通常の添え字を続けます。グリッドの隣接マスを盤外チェックなしに調べられます。代入先と連鎖比較の中では使えません（コンパイルエラー）。</p>
+<details class="detail-box">
+<summary>細則: 対象・評価の順序・座標との組み合わせ</summary>
+<ul>
+  <li>対象にできるのは配列と <code>str</code> だけです。段ごとに <code>?</code> は繰り返しません。</li>
+  <li>対象と各添え字はちょうど1回だけ評価され、範囲チェックは浅い段から順に短絡します。</li>
+  <li>座標添字と組み合わせることもでき、要素が <code>str</code> の配列では末尾の文字列も1段と数えます。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例 — 安全添え字</figcaption>
@@ -821,11 +869,14 @@ false</pre>
   <tr><td><code>x[i:]</code> / <code>x[:j]</code> / <code>x[:]</code></td><td>端の省略。省略した側は端まで</td></tr>
   <tr><td><code>x[-3:]</code></td><td>負の添え字は末尾から数える</td></tr>
 </table>
-<p>
-  正規形は prelude のメソッド <code>__slice__(lo, hi)</code> の呼び出しで、境界の正規化（省略は 0／長さ、負数は末尾から、範囲外は端に丸め、上限が下限未満なら空）はコンパイラが行います。
-  対象にできるのは配列と <code>str</code> で、結果は要素をコピーした新しい値です（元の値は変わりません）。
-  ステップ（<code>x[i:j:k]</code>）は無く、代入先と安全添え字の中では使えません（コンパイルエラー）。
-</p>
+<p>対象は配列と <code>str</code> で、結果は要素をコピーした新しい値です（元の値は変わりません）。範囲外の境界は端に丸め、上限が下限未満なら空です。ステップ（<code>x[i:j:k]</code>）は無く、代入先と安全添え字の中では使えません（コンパイルエラー）。</p>
+<details class="detail-box">
+<summary>細則: 正規形と境界の正規化</summary>
+<ul>
+  <li>正規形は prelude のメソッド <code>__slice__(lo, hi)</code> の呼び出しです。</li>
+  <li>境界の正規化（省略は 0／長さ、負数は末尾から、範囲外は端に丸め、上限が下限未満なら空）はコンパイラが行います。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例 — スライス</figcaption>
@@ -855,12 +906,15 @@ he
   <tr><td><code>not a</code></td><td><code>!a</code></td></tr>
   <tr><td><code>x not in a</code></td><td><code>!(x in a)</code></td></tr>
 </table>
-<p>
-  英字形は記号形の別表記で、意味は同じです（短絡評価を含み、混在もできます）。
-  ただし <code>not</code> の優先順位は Python と同じで比較より弱く、<code>not a == b</code> は <code>!(a == b)</code> になります（<code>!a == b</code> は <code>(!a) == b</code>）。
-  3語ともキーワードで、識別子としては使えません。
-  <code>not in</code> は所属判定 <code>in</code> の否定形を2語で書く形で、<code>not</code> の後ろに同じ行で <code>in</code> が続く場合だけ1つの演算子として読まれます。
-</p>
+<p>意味は記号形と同じです。ただし <code>not</code> の優先順位は Python と同じで比較より弱く、<code>not a == b</code> は <code>!(a == b)</code> になります（<code>!a == b</code> は <code>(!a) == b</code>）。</p>
+<details class="detail-box">
+<summary>細則: キーワードと <code>not in</code></summary>
+<ul>
+  <li>英字形は記号形の別表記で、短絡評価を含み、混在もできます。</li>
+  <li>3語ともキーワードで、識別子としては使えません。</li>
+  <li><code>not in</code> は所属判定 <code>in</code> の否定形を2語で書く形で、<code>not</code> の後ろに同じ行で <code>in</code> が続く場合だけ1つの演算子として読まれます。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例 — 論理演算子の英字形</figcaption>
@@ -886,12 +940,15 @@ true</pre>
   <tr><td><code>f'...{式}...'</code></td><td>単一引用符の形（意味は同じ）</td></tr>
   <tr><td><code>\{</code> / <code>\}</code></td><td>波括弧そのもの（<code>{</code> / <code>}</code>）</td></tr>
 </table>
-<p>
-  正規形は、リテラル部と式部品の文字列連結です。各式部品は <code>print</code> と同じ <code>__str__</code> 変換で文字列化され、<code>str</code> の <code>+</code> でつながります。
-  <code>__str__</code> の無い型の値と、型の分からない値は埋め込めません（コンパイルエラー）。
-  書式指定（<code>{x:03d}</code> の <code>:</code> 以降）と、式の中のブロック（ラムダ本体など）とコメントは未対応で、どれもコンパイルエラーになります。
-  式の中に文字列リテラルや入れ子の f-string を書くことはできます。
-</p>
+<p>書式指定（<code>{x:03d}</code> の <code>:</code> 以降）はありません（コンパイルエラー）。式の中に文字列リテラルや入れ子の f-string を書くことはできます。</p>
+<details class="detail-box">
+<summary>細則: 文字列化と埋め込めないもの</summary>
+<ul>
+  <li>正規形は、リテラル部と式部品の文字列連結です。各式部品は <code>print</code> と同じ <code>__str__</code> 変換で文字列化され、<code>str</code> の <code>+</code> でつながります。</li>
+  <li><code>__str__</code> の無い型の値と、型の分からない値は埋め込めません（コンパイルエラー）。</li>
+  <li>式の中のブロック（ラムダ本体など）とコメントは未対応で、コンパイルエラーになります。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例 — f-string</figcaption>
@@ -936,11 +993,15 @@ print(a + b)</pre>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>def f(): 文...</code>（インデントで区切る）</td><td><code>def f() { 文... }</code></td></tr>
 </table>
-<p>
-  <code>:</code> 形式と <code>{ }</code> 形式は等価で、ブロックごとに独立に選べます（混在も可）。
-  対象は <code>def</code> / <code>class</code> / <code>if</code> / <code>elif</code> / <code>else</code> / <code>while</code> / <code>for</code> と <code>@</code> 系です。
-  <code>:</code> の同じ行に文を1つ書く1行形も使えます。複数文のラムダ本体は <code>=&gt;:</code> とインデントで書きます（<code>{ }</code> 形はありません）。呼び出し引数の中にも書けます（<a href="reference.html#s06-call-arg-lambda">リファレンス §06</a>）。
-</p>
+<p><code>:</code> 形式と <code>{ }</code> 形式は等価で、ブロックごとに独立に選べます（混在も可）。</p>
+<details class="detail-box">
+<summary>細則: 使える文・1行形・複数文ラムダ</summary>
+<ul>
+  <li>対象は <code>def</code> / <code>class</code> / <code>if</code> / <code>elif</code> / <code>else</code> / <code>while</code> / <code>for</code> と <code>@</code> 系です。</li>
+  <li><code>:</code> の同じ行に文を1つ書く1行形も使えます。</li>
+  <li>複数文のラムダ本体は <code>=&gt;:</code> とインデントで書きます（<code>{ }</code> 形はありません）。呼び出し引数の中にも書けます（<a href="reference.html#s06-call-arg-lambda">リファレンス §06</a>）。</li>
+</ul>
+</details>
 
 <figure class="code">
   <figcaption>例</figcaption>
