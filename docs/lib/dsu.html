@@ -141,7 +141,7 @@
 <p>素集合データ構造（Union-Find）です。要素 0..n-1 について「同じ集合に属するか」の判定と集合同士の併合を、どちらもほぼ定数時間で行います。連結成分の管理が典型的な用途です。</p>
 <p><code>find</code> は経路半減（辿りながら各要素を祖父へ付け替える）で木を浅く保ち、<code>merge</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、操作の償却計算量はアッカーマン関数の逆関数のオーダーになります。内部は AtCoder Library と同じく配列1本で、根には要素数の負数を、それ以外には親の添え字を持ちます。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>DSU(n: int)</code></td><td>要素 0..n-1、各要素が自分の集合で構築する</td></tr>
   <tr id="m-find"><td><code>find(x: int) -&gt; int</code></td><td><code>x</code> の属する集合の根を返す。内部状態を書き換える（経路圧縮）</td></tr>

@@ -460,10 +460,13 @@ true false</pre>
   真なら <code>a</code>、偽なら <code>b</code> だけを評価します。
   両側は同じ型の値を返す必要があり（<code>int</code> と <code>inf</code> の混在は <code>inf</code> に統一されます）、配列やタプルには通常の値コピーの規則が適用されます。
 </p>
-<pre><code>def main():
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>def main():
     n = 7
     print(n + 1 if n &gt; 0 else 0)
-    print(n + 1?n &gt; 0|0)</code></pre>
+    print(n + 1?n &gt; 0|0)</pre>
+</figure>
 <p>どちらも <code>8</code> を出力します。</p>
 <p>
   算術・比較・論理演算より弱く、代入より強く結びます。
@@ -2560,8 +2563,11 @@ for d in DIR4 {
   終了コードをそのまま返します。<code>--</code> の後ろはすべてプログラムに渡り、
   <code>args()[0]</code> には指定したソース名が入ります。例えば、次を <code>greet.sp</code> に保存します。
 </p>
+<figure class="code">
+  <figcaption>GREET.SP</figcaption>
 <pre>a = args()
 print(a[1], read_int())</pre>
+</figure>
 <pre class="plain">printf '42\n' | spell --timeout 2 greet.sp -- hello
 # hello 42</pre>
 <p>

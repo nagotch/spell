@@ -101,6 +101,11 @@
 --- script
 "$PYTHON" "$TESTS/../tools/gen_lib_docs.py" --check
 
+=== docs-lib-blocks
+# lib/ の生成器がコールアウトと細則ブロックを出力し、細則の中の例とアンカーも検証すること
+--- script
+"$PYTHON" "$TESTS/tools/test_gen_lib_docs.py"
+
 === docs-links
 # docs 内のリンク（ファイルと #アンカー）が切れていないこと
 --- script

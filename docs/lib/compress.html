@@ -142,7 +142,7 @@
 <p>配列の値をまとめて番号に置き換えるだけなら、配列の <a href="array.html#m-compress"><code>a.compress</code></a> の方が速く、表も要りません。<code>Compress</code> は、後から値を引く場合や、複数の配列を同じ番号で扱う場合に使います。</p>
 <p><code>cc = Compress(a)</code> は配列から一度で作り、すぐに引けます。値を少しずつ集めるときは <code>Compress&lt;int&gt;()</code> で空の表を作り、<code>add</code> / <code>add_all</code> のあとに <code>build()</code> を呼びます。<strong>値を足してから <code>build()</code> するまでは、問い合わせが実行時エラー</strong>「エラー: Compress に値を追加したあとは build() が必要です」になります。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>Compress&lt;T&gt;()</code></td><td>空の表を作る</td></tr>
   <tr id="m-init_array"><td><code>Compress(xs: [T])</code></td><td>配列 <code>xs</code> の値で作り、すぐに引ける状態にする。<code>[int]</code> は O(n)、その他は O(n log n)</td></tr>

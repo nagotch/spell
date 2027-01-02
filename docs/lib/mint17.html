@@ -141,7 +141,7 @@
 </figure>
 <p>法 1000000007（素数）で割った剰余を表す値です（<a href="modint.html">ModInt&lt;M&gt;</a> の別名）。使い方は <a href="mint99.html">mint99</a> と全く同じで、法だけが違います。コンストラクタは引数を 0 以上 法 未満に正規化し、四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code>（負の指数は逆元経由）が使えます。<code>int</code> との混合演算は両方向とも書けます。</p>
 <p>割り算は逆元との積（フェルマーの小定理）で、0 の逆元と 0 での割り算は実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）になります。法の違う <code>mint99</code> の値との演算は型エラーになります。</p>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>mint17(x: int)</code></td><td>コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します</td></tr>
   <tr id="m-val"><td><code>val() -&gt; int</code></td><td>保持している値（0 以上 法 未満）を <code>int</code> で返します。プロパティ（<code>x.val</code> とも書ける）</td></tr>

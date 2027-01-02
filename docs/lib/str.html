@@ -141,7 +141,7 @@
 <p>文字列リテラル（<code>"..."</code> と <code>'...'</code> の両方が使えます）を作ると、自動でこのクラスの値になります。中身は文字コードの列（<code>[char]</code>）ですが、内部実装で、利用者が直接触る公開フィールドはありません。<code>s[i] = v</code> で1文字ずつ書き換えられます（書き戻しのある <code>for</code> も可。スライスへの代入はできません）。書き込み前に対象が複製されるため、別名やリテラルなどの共有先には影響しません。</p>
 <p>エスケープは <code>\n</code> <code>\t</code> <code>\\</code> <code>\"</code> <code>\'</code> <code>\0</code> があり、<code>\n</code>・<code>\t</code>・<code>\r</code>（復帰）・<code>\0</code>・<code>\\</code> などに対応します（それ以外の文字をエスケープするとその文字自体になります）。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-len"><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）。プロパティなので <code>s.len</code> と書く</td></tr>
   <tr id="m-getitem"><td><code>s[i]</code></td><td>i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1 で、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー</td></tr>

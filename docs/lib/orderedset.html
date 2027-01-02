@@ -142,7 +142,7 @@
 <p>構築は <code>OrderedSet&lt;int&gt;()</code>（空）と <code>OrderedSet(a)</code>（配列 <code>a</code> の要素を追加して作る）の2通りです。</p>
 <p><code>OrderedSet</code> は <code>value class</code>（値セマンティクス）です。代入（<code>t = s</code>）ではディープコピーされて独立になり、一方への変更は他方へ伝わりません。無印の関数引数は読み取り専用で、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。等価比較（<code>==</code> / <code>!=</code>）・<code>__hash__</code>・<code>__str__</code> は内容（昇順の要素列）に基づき、内部のブロック分割には依存しません。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>OrderedSet&lt;T&gt;() / OrderedSet(a: [T])</code></td><td>空の集合を作る / 配列の要素を追加して作る</td></tr>
   <tr id="m-add"><td><code>add(x: T) -&gt; bool</code></td><td>要素を追加する。新規追加なら <code>true</code>、既にあれば <code>false</code></td></tr>

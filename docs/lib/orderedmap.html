@@ -141,7 +141,7 @@
 <p>キーを昇順に保つ辞書です。キー型には <code>__lt__</code> と <code>__eq__</code> が必要で、構築には既定値ファクトリ（<code>fn() -&gt; V</code>）を渡します（<code>OrderedMap&lt;str, int&gt;(() =&gt; 0)</code> など）。内部は <a href="orderedset.html">OrderedSet</a> と同じソート済みブロック配列です。</p>
 <p><code>OrderedMap</code> は <code>value class</code>（値セマンティクス）です。代入ではディープコピーされて独立になり、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。<a href="dict.html">Dict</a> と同じく、読み取り <code>m[k]</code> は通常、未登録ならファクトリの値を返すだけで<strong>登録しません</strong>（書き込み時に登録します）。そのため無印引数（読み取り専用）からも <code>m[k]</code> で読めます。ただし値が参照クラスおよびそれを含む対象の値型のときは、<code>Dict</code> と同じく添字読み取り時に登録・共有します。登録せずにキーの有無と値を同時に調べるには <code>get(k) -&gt; Option&lt;V&gt;</code> を使ってください。等価比較（<code>==</code> / <code>!=</code>）と <code>__hash__</code> は内容（昇順のキーと値の組）に基づき、内部のブロック分割やファクトリには依存しません。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>OrderedMap&lt;K, V&gt;(factory: fn() -&gt; V)</code></td><td>既定値ファクトリを渡して空の辞書を作る</td></tr>
   <tr id="m-getitem"><td><code>m[k]</code></td><td>読み取り。通常は未登録ならファクトリの値を返すだけで登録しない（書き込み時に登録。値が参照クラス等のときは読み取りでも登録・共有する）</td></tr>

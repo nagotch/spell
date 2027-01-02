@@ -142,7 +142,7 @@
 <p>配列は<strong>値</strong>です。代入・関数の戻り値・リテラルの要素・辞書への格納など、値が束縛されるたびにディープコピーされるため、<code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わりません（使いまわし＝エイリアスはありません。通常の参照クラスの要素は実体を共有します）。無印の関数引数は読み取り専用です。</p>
 <p>配列は容量を持ちます。作りたての配列は容量＝要素数です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>a.len</code> と書く）</td></tr>
   <tr id="m-getitem"><td><code>a[i]</code></td><td>要素の読み書き。添え字の許可範囲は下の「添え字の範囲」参照</td></tr>

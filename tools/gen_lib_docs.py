@@ -49,7 +49,19 @@ def esc(s):
 # ---------------------------------------------------------------- データ検証
 
 NAME_RE = re.compile(r"^[a-z0-9_]+$")
-BLOCK_KINDS = {"h2", "h3", "p", "note", "ul", "table", "methods", "example"}
+# コールアウト（こう書く / 間違えやすい / 提出モードで未定義）。本文は1段落
+CALLOUT_KINDS = ("tip", "warn", "danger")
+# ("fine", 見出し, [ブロック, ...]) は折りたたむ細則で、中に他のブロックを持つ
+BLOCK_KINDS = {"h2", "h3", "p", "note", "ul", "table", "methods", "example", "fine",
+               *CALLOUT_KINDS}
+
+
+def iter_blocks(blocks):
+    """細則の中も含めて、全ブロックを出てくる順に返す。"""
+    for block in blocks:
+        yield block
+        if block[0] == "fine":
+            yield from iter_blocks(block[2])
 
 
 def validate_data():
@@ -75,7 +87,7 @@ def validate_data():
             if not page.get(key):
                 errors.append(f"[{slug}] {key} が空です")
         anchors = set()
-        for block in page.get("sections", []):
+        for block in iter_blocks(page.get("sections", [])):
             if block[0] not in BLOCK_KINDS:
                 errors.append(f"[{slug}] 未知のブロック種別: {block[0]!r}")
                 continue
@@ -104,7 +116,7 @@ def validate_data():
 # ---------------------------------------------------------------- 例の検証
 
 def iter_examples(page):
-    for block in page.get("sections", []):
+    for block in iter_blocks(page.get("sections", [])):
         if block[0] == "example":
             yield block[1]
 
@@ -266,6 +278,11 @@ def render_block(block):
         return f'<p>{block[1]}</p>'
     if kind == "note":
         return f'<p class="note">{block[1]}</p>'
+    if kind in CALLOUT_KINDS:
+        return f'<p class="{kind}">{block[1]}</p>'
+    if kind == "fine":
+        inner = "\n".join(render_block(b) for b in block[2])
+        return f'<details class="fine">\n<summary>{block[1]}</summary>\n{inner}\n</details>'
     if kind == "ul":
         items = "\n".join(f'  <li>{it}</li>' for it in block[1])
         return f'<ul>\n{items}\n</ul>'
@@ -284,7 +301,7 @@ def render_block(block):
             anchor = entry[2] if len(entry) > 2 else None
             idattr = f' id="m-{anchor}"' if anchor else ""
             trs.append(f'  <tr{idattr}><td><code>{esc(sig)}</code></td><td>{desc}</td></tr>')
-        return ('<table>\n  <tr><th>シグネチャ</th><th>内容</th></tr>\n'
+        return ('<table class="methods">\n  <tr><th>シグネチャ</th><th>内容</th></tr>\n'
                 + "\n".join(trs) + '\n</table>')
     if kind == "example":
         return render_example(block[1])

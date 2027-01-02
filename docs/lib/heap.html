@@ -143,7 +143,7 @@
 <p>出し入れの実体はダンダー <code>__push_back__</code> / <code>__pop_front__</code> で、公開メソッドはその薄いラッパーです。矢印演算子でも出し入れできます。</p>
 <p>順序を変えるには <code>Heap&lt;T&gt;(key)</code> で構築します。<code>sort_by</code> と同じ書き方で、<code>key</code> の値が小さい要素から取り出します（<code>Heap&lt;int&gt;(-_)</code> は大きい順）。キーの型に <code>&lt;</code> があればよく、要素型の <code>__lt__</code> は要りません。要素型は <code>Heap&lt;T&gt;(key)</code> の型引数か、<code>h: Heap&lt;T&gt; = Heap(key)</code> の注釈で指定します。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>Heap&lt;T&gt;()</code></td><td><code>&lt;</code> で最も小さい要素から取り出す Heap を作る</td></tr>
   <tr id="m-init_key"><td><code>Heap&lt;T&gt;(key: fn(T) -&gt; U)</code></td><td><code>key</code> の値が最も小さい要素から取り出す Heap を作る</td></tr>

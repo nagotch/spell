@@ -142,7 +142,7 @@
 <p>構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> や <code>min(_1, _2)</code> など）を渡せます。</p>
 <p>二項演算を保持するフィールド <code>op</code> は <code>private</code> です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>SegTree(n: int, e: T, op: fn(T, T) -&gt; T)</code></td><td>長さ <code>n</code>、全要素 <code>e</code> で構築する</td></tr>
   <tr id="m-init_array"><td><code>SegTree(a: [T], e: T, op: fn(T, T) -&gt; T)</code></td><td>配列 <code>a</code> の内容で構築する</td></tr>

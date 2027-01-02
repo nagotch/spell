@@ -143,7 +143,7 @@
 <p><code>composition(f, g)</code> は「<code>g</code> を適用した後に <code>f</code> を適用する」合成を返します（AtCoder Library と同じ規約）。<code>op</code> / <code>mapping</code> / <code>composition</code> には、名前付き関数か <code>fn</code> 型の注釈つき変数へ入れたラムダを渡してください。</p>
 <p><code>get</code> と <code>prod</code> は遅延作用を子に伝播するため、引数経由で呼ぶには <code>rw</code> が必要です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
-<table>
+<table class="methods">
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>LazySegTree(n: int, e: T, op: fn(T, T) -&gt; T, idf: F, mapping: fn(F, T) -&gt; T, composition: fn(F, F) -&gt; F)</code></td><td>長さ <code>n</code>、全要素 <code>e</code> で構築する</td></tr>
   <tr id="m-init_array"><td><code>LazySegTree(a: [T], e: T, op: fn(T, T) -&gt; T, idf: F, mapping: fn(F, T) -&gt; T, composition: fn(F, F) -&gt; F)</code></td><td>配列 <code>a</code> の内容で構築する</td></tr>
