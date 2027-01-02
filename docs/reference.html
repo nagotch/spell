@@ -1036,7 +1036,7 @@ def main() {
   相互再帰にはトップレベルの <code>def</code> を使い、必要な状態を引数で渡します。
   <code>#[memo]</code> はローカル <code>def</code> には付けられません（トップレベルの関数専用です）。
 </p>
-<figure class="ex">
+<figure class="code">
   <figcaption>隣接リストを捕捉して木の頂点を数える DFS</figcaption>
 <pre>def tree_size(adj: [[int]], root: int) -&gt; int:
     def dfs(v: int, parent: int) -&gt; int:

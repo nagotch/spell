@@ -15,8 +15,8 @@ from lib_docs_data import PAGES
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 BLOCKS = HEADINGS | {
-    "br", "dd", "div", "dt", "figcaption", "figure", "li", "p", "pre",
-    "section", "table", "td", "th", "tr",
+    "br", "dd", "details", "div", "dt", "figcaption", "figure", "li", "p", "pre",
+    "section", "summary", "table", "td", "th", "tr",
 }
 
 
